@@ -1,0 +1,8 @@
+body { font-family: Inter, system-ui, sans-serif; margin: 0; background: #f6f8fb; color: #10233f; }
+main { max-width: 1080px; margin: 0 auto; padding: 32px 20px; }
+.card { background: white; border: 1px solid #dce6f2; border-radius: 16px; padding: 20px; margin-bottom: 16px; }
+button { background: #1457c8; color: white; border: 0; border-radius: 10px; padding: 10px 14px; cursor: pointer; margin-right: 8px; }
+button.secondary { background: white; color: #1457c8; border: 1px solid #1457c8; }
+input, textarea { width: 100%; padding: 10px; border: 1px solid #c9d6e8; border-radius: 10px; margin: 6px 0 12px; box-sizing: border-box; }
+pre { white-space: pre-wrap; background: #eef4fc; padding: 12px; border-radius: 10px; overflow: auto; }
+.badge { display: inline-block; background: #e3eeff; color: #1457c8; padding: 4px 8px; border-radius: 999px; font-size: 12px; }
