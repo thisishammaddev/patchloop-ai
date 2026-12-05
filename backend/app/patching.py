@@ -59,6 +59,10 @@ def _hunk_new_lines(hunk: dict) -> list[str]:
     return [line[1:] for line in hunk["lines"] if line[:1] in (" ", "+")]
 
 
+def _norm(line: str) -> str:
+    return line.strip()
+
+
 def apply_hunks(content: str, hunks: list[dict]) -> str:
     """Apply hunks to file content. Raises PatchError when context does not match."""
     lines = content.splitlines()
@@ -68,12 +72,36 @@ def apply_hunks(content: str, hunks: list[dict]) -> str:
         new = _hunk_new_lines(hunk)
         expected = max(hunk["old_start"] - 1 + offset, 0)
         position = None
+        # Exact match near the expected position first.
         for candidate in [expected] + [expected + d for d in range(-25, 26) if d != 0]:
             if candidate < 0 or candidate + len(old) > len(lines):
                 continue
             if lines[candidate:candidate + len(old)] == old:
                 position = candidate
                 break
+        # Fuzzy match: ignore leading/trailing whitespace, search the whole file.
+        if position is None and old:
+            old_norm = [_norm(line) for line in old]
+            best = None
+            for candidate in range(0, len(lines) - len(old) + 1):
+                if [_norm(line) for line in lines[candidate:candidate + len(old)]] == old_norm:
+                    distance = abs(candidate - expected)
+                    if best is None or distance < best[0]:
+                        best = (distance, candidate)
+            if best is not None:
+                position = best[1]
+                # Preserve the file's original indentation for context lines.
+                fixed = []
+                old_idx = 0
+                for line in hunk["lines"]:
+                    if line[:1] == " ":
+                        fixed.append(lines[position + old_idx])
+                        old_idx += 1
+                    elif line[:1] == "-":
+                        old_idx += 1
+                    elif line[:1] == "+":
+                        fixed.append(line[1:])
+                new = fixed
         if position is None:
             raise PatchError("Patch context does not match the current file content.")
         lines[position:position + len(old)] = new

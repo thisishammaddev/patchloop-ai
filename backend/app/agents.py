@@ -112,7 +112,7 @@ def developer(state):
         "You are a developer agent. Produce a minimal patch as ONE unified diff inside a ```diff block. "
         "Use exact file paths and exact context lines from the provided file contents so the diff applies cleanly. Never include secrets. "
         f"You may ONLY modify these files: {allowed}. Do not invent new file paths.",
-        f"Investigation: {state.get('investigation','')}\nHuman feedback: {feedback}{file_context}",
+        f"Investigation: {state.get('investigation','')}\nHuman feedback: {feedback}\nPrevious test result: {state.get('test_result','')}{file_context}",
     )
     parsed_paths = set(parse_patch(text)) if text else set()
     allowed_paths = {f["path"] for f in repo_files}
