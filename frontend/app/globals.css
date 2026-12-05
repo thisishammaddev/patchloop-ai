@@ -176,7 +176,7 @@ h3 { font-size: 12px; color: #a9bcd6; text-transform: uppercase; letter-spacing:
 .diffhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 13px 16px; border-bottom: 1px solid var(--border); font-size: 13px; font-weight: 650; }
 .filehead { background: rgba(59, 130, 246, .12); color: #a9d3ff; padding: 9px 16px; font-family: ui-monospace, Menlo, monospace; font-size: 12px; display: flex; justify-content: space-between; gap: 10px; overflow-wrap: anywhere; }
 .diff { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.7; overflow-x: auto; padding: 6px 0; }
-.diff .line { padding: 1px 14px; white-space: pre; }
+.diff .line { padding: 1px 14px; white-space: pre; width: max-content; min-width: 100%; }
 .diff .add { background: rgba(52, 211, 153, .13); color: #a7f3c9; }
 .diff .del { background: rgba(251, 113, 133, .12); color: #fecdd3; }
 .diff .ctx { color: #b7c6dc; }
