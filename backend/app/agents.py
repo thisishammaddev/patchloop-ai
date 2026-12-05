@@ -64,7 +64,7 @@ def _fetch_repo_files(state) -> list[dict]:
             value -= 2
         return value
 
-    candidates = sorted((p for p in paths if p.endswith(code_exts)), key=score, reverse=True)[:3]
+    candidates = sorted((p for p in paths if p.endswith(code_exts)), key=score, reverse=True)[:5]
     files = []
     for path in candidates:
         try:
@@ -107,12 +107,16 @@ def developer(state):
         file_context = "\n\nCurrent file contents (use exact context lines from these files):\n" + "\n\n".join(
             f"--- {f['path']} ---\n{f['content']}" for f in repo_files
         )
+    allowed = ", ".join(f["path"] for f in repo_files)
     text = generate(
         "You are a developer agent. Produce a minimal patch as ONE unified diff inside a ```diff block. "
-        "Use exact file paths and exact context lines from the provided file contents so the diff applies cleanly. Never include secrets.",
+        "Use exact file paths and exact context lines from the provided file contents so the diff applies cleanly. Never include secrets. "
+        f"You may ONLY modify these files: {allowed}. Do not invent new file paths.",
         f"Investigation: {state.get('investigation','')}\nHuman feedback: {feedback}{file_context}",
     )
-    if text and repo_files and not parse_patch(text):
+    parsed_paths = set(parse_patch(text)) if text else set()
+    allowed_paths = {f["path"] for f in repo_files}
+    if text and repo_files and (not parsed_paths or not parsed_paths.issubset(allowed_paths)):
         retry = generate(
             "Your previous output had no valid unified diff. Output ONLY one unified diff in a ```diff block, "
             "starting with --- a/<path> and +++ b/<path>, using exact context lines from the file contents. No explanation.",
@@ -144,9 +148,17 @@ def tester(state):
             if not parsed:
                 raise PatchError("No unified diff found in the Developer output.")
             for path, hunks in parsed.items():
-                if path not in repo_files:
-                    raise PatchError(f"Patch targets a file that was not inspected: {path}")
-                apply_hunks(repo_files[path], hunks)
+                content = repo_files.get(path)
+                if content is None:
+                    split = _split_repo(state.get("repo", ""))
+                    if not split or not GITHUB_TOKEN:
+                        raise PatchError(f"Patch targets a file that was not inspected: {path}")
+                    client = GitHubClient(GITHUB_TOKEN)
+                    fetched = client.get_file(split[0], split[1], path, client.get_default_branch(split[0], split[1]))
+                    if fetched is None:
+                        raise PatchError(f"Patch targets a file that does not exist in the repository: {path}")
+                    content = fetched[0]
+                apply_hunks(content, hunks)
             passed = True
             result = "Tests passed: the patch applies cleanly to the inspected repository files."
         except PatchError as exc:
