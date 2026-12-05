@@ -36,6 +36,7 @@ export default function Home() {
   const [showForm, setShowForm] = useState(true);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   useEffect(() => {
     listRuns().then(setRuns).catch(() => undefined);
@@ -75,7 +76,7 @@ export default function Home() {
 
   function taskButton(r: Run) {
     return (
-      <button key={r.run_id} className={run?.run_id === r.run_id ? "task selected" : "task"} onClick={() => { setRun(r); setShowForm(false); }}>
+      <button key={r.run_id} className={run?.run_id === r.run_id ? "task selected" : "task"} onClick={() => { setRun(r); setShowForm(false); setSidebarOpen(false); }}>
         <span className="t">{r.issue_title || "Untitled issue"}</span>
         <span className="s">{r.status || "pending"} · attempts {r.attempts ?? 0}</span>
       </button>
@@ -93,15 +94,17 @@ export default function Home() {
   return (
     <div className="shell">
       <header className="topbar">
+        <button className="menu-btn" aria-label="Toggle task sidebar" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen((open) => !open)}>☰</button>
         <div className="logo">Patch<span>Loop</span> AI</div>
         <div className="repo-crumb">{run?.repo || repo} · issue-to-PR pipeline</div>
         <span className="live">Live</span>
-        <button className="btn ghost" disabled title="PR creation stays dry-run until explicitly enabled">Apply Changes Locally</button>
+        <button className="btn ghost hide-sm" disabled title="PR creation stays dry-run until explicitly enabled">Apply Changes Locally</button>
         <a href="#human-review"><button className="btn">Review</button></a>
       </header>
 
       <div className="layout">
-        <aside className="sidebar">
+        {sidebarOpen && <button className="backdrop" aria-label="Close sidebar" onClick={() => setSidebarOpen(false)} />}
+        <aside className={sidebarOpen ? "sidebar open" : "sidebar"}>
           <div className="navitem active">◈ Orchestration</div>
           <div className="navitem">◎ Agents</div>
           <div className="navitem">▷ Runs</div>
@@ -109,7 +112,7 @@ export default function Home() {
           <div className="navitem">▤ Files</div>
           <div className="navitem">⚙ Settings</div>
           <input className="search" placeholder="Search tasks" value={query} onChange={(e) => setQuery(e.target.value)} />
-          <button className="btn" onClick={() => setShowForm(true)}>+ New Task</button>
+          <button className="btn" onClick={() => { setShowForm(true); setSidebarOpen(false); }}>+ New Task</button>
           <div className="group-label">Action Needed</div>
           {actionNeeded.length ? actionNeeded.map(taskButton) : <p className="muted">No runs waiting for review.</p>}
           <div className="group-label">Running</div>
