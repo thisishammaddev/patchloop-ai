@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { createRun, decide, listRuns, type Run } from "../lib/api";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { API_URL, createRun, decide, getHealth, listRuns, type Health, type Run } from "../lib/api";
 
 type DiffLine = { kind: "add" | "del" | "ctx" | "meta"; text: string };
+type View = "orchestration" | "agents" | "runs" | "tasks" | "files" | "settings";
 
 function parseDiff(patch?: string): { file: string; adds: number; dels: number; lines: DiffLine[] } {
   const raw = (patch || "").split("\n");
@@ -25,6 +26,57 @@ function stageClass(done: boolean, active: boolean): string {
   return done ? "stage done" : active ? "stage active" : "stage";
 }
 
+function cleanText(text?: string): string {
+  return (text || "")
+    .replace(/\*\*/g, "")
+    .replace(/^#+\s*/gm, "")
+    .replace(/```[a-z]*/g, "")
+    .trim();
+}
+
+function firstSentences(text: string | undefined, count = 2): string {
+  const clean = cleanText(text).replace(/\s+/g, " ");
+  if (!clean) return "";
+  const parts = clean.split(/(?<=[.!?])\s+/).filter(Boolean);
+  return parts.slice(0, count).join(" ");
+}
+
+function renderInline(text: string, keyPrefix: string): ReactNode[] {
+  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, i) =>
+    part.startsWith("**") && part.endsWith("**")
+      ? <strong key={`${keyPrefix}-${i}`}>{part.slice(2, -2)}</strong>
+      : <span key={`${keyPrefix}-${i}`}>{part}</span>
+  );
+}
+
+function renderRich(text?: string): ReactNode {
+  const lines = (text || "").split("\n");
+  return (
+    <div className="rich">
+      {lines.map((line, i) => {
+        const trimmed = line.trim();
+        if (!trimmed) return <div key={i} className="rich-gap" />;
+        if (trimmed.startsWith("### ")) return <h4 key={i}>{renderInline(trimmed.slice(4), `h${i}`)}</h4>;
+        if (trimmed.startsWith("## ")) return <h4 key={i}>{renderInline(trimmed.slice(3), `h${i}`)}</h4>;
+        if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) return <div key={i} className="rich-bullet">• {renderInline(trimmed.slice(2), `b${i}`)}</div>;
+        if (/^\d+\.\s/.test(trimmed)) return <div key={i} className="rich-bullet">{renderInline(trimmed, `n${i}`)}</div>;
+        if (trimmed.startsWith("```")) return null;
+        return <p key={i}>{renderInline(trimmed, `p${i}`)}</p>;
+      })}
+    </div>
+  );
+}
+
+const NAV: { id: View; label: string; icon: string }[] = [
+  { id: "orchestration", label: "Orchestration", icon: "◈" },
+  { id: "agents", label: "Agents", icon: "◎" },
+  { id: "runs", label: "Runs", icon: "▷" },
+  { id: "tasks", label: "Tasks", icon: "▦" },
+  { id: "files", label: "Files", icon: "▤" },
+  { id: "settings", label: "Settings", icon: "⚙" },
+];
+
 export default function Home() {
   const [repo, setRepo] = useState("thisishammaddev/patchloop-ai");
   const [title, setTitle] = useState("Login API returns 500 when password is incorrect");
@@ -37,10 +89,19 @@ export default function Home() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [view, setView] = useState<View>("orchestration");
+  const [health, setHealth] = useState<Health | null>(null);
+  const [healthError, setHealthError] = useState("");
 
   useEffect(() => {
     listRuns().then(setRuns).catch(() => undefined);
   }, []);
+
+  useEffect(() => {
+    if (view === "settings" && !health) {
+      getHealth().then(setHealth).catch(() => setHealthError("Backend health check failed."));
+    }
+  }, [view, health]);
 
   const diff = useMemo(() => parseDiff(run?.patch), [run]);
   const visibleRuns = runs.filter((r) => (r.issue_title || "").toLowerCase().includes(query.toLowerCase()));
@@ -59,7 +120,7 @@ export default function Home() {
     setLoading(true); setError("");
     try {
       const created = await createRun(repo, title, body);
-      setRun(created); setShowForm(false); await refreshRuns(created);
+      setRun(created); setShowForm(false); setView("orchestration"); await refreshRuns(created);
     } catch { setError("Backend is not reachable yet. Check the API status and try again."); }
     finally { setLoading(false); }
   }
@@ -74,9 +135,17 @@ export default function Home() {
     finally { setLoading(false); }
   }
 
+  function selectRun(r: Run) {
+    setRun(r); setShowForm(false); setView("orchestration"); setSidebarOpen(false);
+  }
+
+  function go(next: View) {
+    setView(next); setSidebarOpen(false);
+  }
+
   function taskButton(r: Run) {
     return (
-      <button key={r.run_id} className={run?.run_id === r.run_id ? "task selected" : "task"} onClick={() => { setRun(r); setShowForm(false); setSidebarOpen(false); }}>
+      <button key={r.run_id} className={run?.run_id === r.run_id ? "task selected" : "task"} onClick={() => selectRun(r)}>
         <span className="t">{r.issue_title || "Untitled issue"}</span>
         <span className="s">{r.status || "pending"} · attempts {r.attempts ?? 0}</span>
       </button>
@@ -91,6 +160,261 @@ export default function Home() {
     { name: "PR", detail: "Draft pull request", done: run?.status === "ready_for_merge", active: run?.status === "awaiting_human_review" },
   ];
 
+  const agentCards = [
+    {
+      name: "Issue Analyst", role: "Reads the bug report and explains the problem in simple words.",
+      done: Boolean(run?.analysis), simple: "Found the problem and wrote what the correct result should be.",
+      detail: run?.analysis,
+    },
+    {
+      name: "Planner", role: "Makes a clear step-by-step plan for the fix.",
+      done: Boolean(run?.plan), simple: "Made a step-by-step plan so the fix stays safe and organized.",
+      detail: run?.plan,
+    },
+    {
+      name: "Code Investigator", role: "Finds the code that is most likely causing the bug.",
+      done: Boolean(run?.investigation), simple: "Searched for the code that most likely caused the problem.",
+      detail: run?.investigation,
+    },
+    {
+      name: "Developer Agent", role: "Writes the code change that fixes the bug.",
+      done: Boolean(run?.patch), simple: "Wrote a code fix and sent it for testing and review.",
+      detail: run?.patch,
+    },
+    {
+      name: "Tester", role: "Checks that the fix works and does not break other things.",
+      done: Boolean(run?.test_passed), simple: run?.test_passed ? "Checked the fix. The tests passed." : "Will check the fix after the code change is ready.",
+      detail: run?.test_result,
+    },
+    {
+      name: "Code Reviewer", role: "Checks the fix for safety, quality, and secret leaks.",
+      done: Boolean(run?.review_passed), simple: run?.review_passed ? "Checked the fix. It looks safe and clean." : "Will review the fix after testing.",
+      detail: run?.review,
+    },
+    {
+      name: "Human Reviewer", role: "You approve the fix before anything is merged.",
+      done: run?.status === "ready_for_merge",
+      simple: run?.status === "ready_for_merge" ? "You approved the fix." : run?.status === "awaiting_human_review" ? "Waiting for your approval." : "Will ask for your approval at the end.",
+      detail: undefined,
+    },
+  ];
+
+  const simpleSummary = run ? [
+    { label: "Problem", text: run.issue_title || "A bug was reported." },
+    { label: "What the team found", text: firstSentences(run.analysis, 1) || "The agents are still studying the problem." },
+    { label: "Fix", text: run.patch ? `A code fix is ready in ${diff.file} (+${diff.adds} / -${diff.dels} lines).` : "The fix is not ready yet." },
+    { label: "Tests", text: run.test_passed ? "Passed. The fix behaves as expected." : "Not passed yet." },
+    { label: "Review", text: run.review_passed ? "Passed. No secrets or unsafe details were found." : "Not passed yet." },
+    { label: "Your decision", text: run.status === "ready_for_merge" ? "Approved. The draft PR is ready." : run.status === "awaiting_human_review" ? "Waiting for you. Approve it or ask for changes below." : "Not needed yet." },
+  ] : [];
+
+  function renderOrchestration() {
+    if (showForm || !run) {
+      return (
+        <section className="card">
+          <h1>New issue run</h1>
+          <p className="muted">A multi-agent AI dev team turns a GitHub bug issue into a tested, human-approved pull request.</p>
+          <label className="field">Repository<input value={repo} onChange={(e) => setRepo(e.target.value)} /></label>
+          <label className="field">Issue title<input value={title} onChange={(e) => setTitle(e.target.value)} /></label>
+          <label className="field">Issue body<textarea rows={4} value={body} onChange={(e) => setBody(e.target.value)} /></label>
+          <button className="btn" onClick={start} disabled={loading}>{loading ? "Running…" : "Start agents"}</button>
+          {error && <p className="error">{error}</p>}
+        </section>
+      );
+    }
+    return (
+      <>
+        <h1>{run.issue_title}</h1>
+        <div className="row"><span className="badge">{run.status}</span><span className="muted">Run {run.run_id} · attempts {run.attempts ?? 0}</span></div>
+        <div className="pipeline">
+          {stages.map((s) => <div key={s.name} className={stageClass(s.done, s.active)}><b>{s.done ? "✓ " : ""}{s.name}</b>{s.detail}</div>)}
+        </div>
+
+        <section className="card simple-card">
+          <h2>Simple summary</h2>
+          <p className="muted">The whole run in easy words. Open any agent below for full detail.</p>
+          <div className="simple-grid">
+            {simpleSummary.map((item) => (
+              <div className="simple-item" key={item.label}><b>{item.label}</b><span>{item.text}</span></div>
+            ))}
+          </div>
+        </section>
+
+        <section className="card">
+          <h2>Agent work</h2>
+          {agentCards.filter((a) => a.name !== "Human Reviewer").map((agent) => (
+            <div className="msg" key={agent.name}>
+              <div className="who">{agent.name} {agent.done ? "· done" : "· waiting"}</div>
+              <p>{agent.done ? agent.simple : agent.role}</p>
+              {agent.name === "Code Investigator" && agent.done && <span className="chip">{diff.file}</span>}
+              {agent.name === "Developer Agent" && agent.done && <span className="chip">{diff.file} <span className="adds">+{diff.adds}</span> <span className="dels">-{diff.dels}</span></span>}
+              {agent.detail && (
+                <details className="detail-box">
+                  <summary>Read full detail</summary>
+                  {renderRich(agent.detail)}
+                </details>
+              )}
+            </div>
+          ))}
+          <div className="summary">
+            <b>Result</b><br />
+            {run.test_result || "Tests pending."}<br />
+            {run.review || "Review pending."}
+            {run.pr_url && <><br />Draft PR: {run.pr_url}</>}
+          </div>
+          <h3>Output</h3>
+          <div className="console">{`> Running test suite...
+> ${run.test_result || "Waiting for tests"}
+> ${run.review || "Waiting for review"}
+> ${run.status === "ready_for_merge" ? "Ready for PR" : "Waiting for human approval"}`}</div>
+          {error && <p className="error">{error}</p>}
+        </section>
+
+        {run.status === "awaiting_human_review" && (
+          <section className="followup" id="human-review">
+            <textarea placeholder="Follow-up on this task… add feedback for the agents" value={feedback} onChange={(e) => setFeedback(e.target.value)} />
+            <div className="row">
+              <button className="btn green" onClick={() => act("approve")} disabled={loading}>Approve</button>
+              <button className="btn ghost" onClick={() => act("request-changes")} disabled={loading}>Request changes</button>
+              <span className="muted">Human-in-the-loop: nothing merges without your approval.</span>
+            </div>
+          </section>
+        )}
+      </>
+    );
+  }
+
+  function renderAgents() {
+    return (
+      <>
+        <h1>Agents</h1>
+        <p className="muted">Your AI dev team. Each agent has one clear job, explained in easy words.</p>
+        <div className="agents-grid">
+          {agentCards.map((agent) => {
+            const lastEvent = [...(run?.events || [])].reverse().find((e) => e.agent === agent.name);
+            return (
+              <section className="card agent-card" key={agent.name}>
+                <div className="row"><b>{agent.name}</b><span className={agent.done ? "badge ok" : "badge"}>{agent.done ? "Done" : "Waiting"}</span></div>
+                <p className="muted">{agent.role}</p>
+                <p>{run ? agent.simple : "Start a run to see this agent work."}</p>
+                {lastEvent && <p className="muted">Latest: {lastEvent.message}</p>}
+                {agent.detail && (
+                  <details className="detail-box">
+                    <summary>Read full detail</summary>
+                    {renderRich(agent.detail)}
+                  </details>
+                )}
+              </section>
+            );
+          })}
+        </div>
+      </>
+    );
+  }
+
+  function renderRuns() {
+    return (
+      <>
+        <h1>Runs</h1>
+        <p className="muted">Every agent run in this session. Select one to open it in Orchestration.</p>
+        <section className="card">
+          {visibleRuns.length ? visibleRuns.map((r) => (
+            <button key={r.run_id} className="run-row" onClick={() => selectRun(r)}>
+              <span className="run-main"><b>{r.issue_title || "Untitled issue"}</b><span className="muted">{r.repo || repo} · Run {r.run_id}</span></span>
+              <span className="badge">{r.status || "pending"}</span>
+              <span className="muted">Attempts {r.attempts ?? 0}</span>
+            </button>
+          )) : <p className="muted">No runs yet. Start one from Orchestration.</p>}
+        </section>
+      </>
+    );
+  }
+
+  function renderTasks() {
+    const groups = [
+      { label: "Action Needed", items: actionNeeded, empty: "No runs waiting for review." },
+      { label: "Running", items: others, empty: "Nothing running." },
+      { label: "Done", items: done, empty: "No completed runs yet." },
+    ];
+    return (
+      <>
+        <h1>Tasks</h1>
+        <p className="muted">Work grouped by what needs your attention first.</p>
+        {groups.map((group) => (
+          <section className="card" key={group.label}>
+            <h2>{group.label}</h2>
+            {group.items.length ? group.items.map((r) => (
+              <button key={r.run_id} className="run-row" onClick={() => selectRun(r)}>
+                <span className="run-main"><b>{r.issue_title || "Untitled issue"}</b><span className="muted">Run {r.run_id} · attempts {r.attempts ?? 0}</span></span>
+                <span className="badge">{r.status}</span>
+              </button>
+            )) : <p className="muted">{group.empty}</p>}
+          </section>
+        ))}
+      </>
+    );
+  }
+
+  function renderFiles() {
+    if (!run?.patch) {
+      return (
+        <>
+          <h1>Files</h1>
+          <section className="card"><p className="muted">No file changes yet. Start a run and the changed files will appear here.</p></section>
+        </>
+      );
+    }
+    const added = diff.lines.filter((l) => l.kind === "add");
+    const removed = diff.lines.filter((l) => l.kind === "del");
+    return (
+      <>
+        <h1>Files</h1>
+        <p className="muted">Files touched by the current fix, in easy words.</p>
+        <section className="card">
+          <div className="row"><b>{diff.file}</b><span className="chip"><span className="adds">+{diff.adds} added</span></span><span className="chip"><span className="dels">-{diff.dels} removed</span></span></div>
+          <p>The Developer agent changed this file to fix: {run.issue_title}.</p>
+          <h3>Added lines</h3>
+          {added.length ? added.slice(0, 8).map((l, i) => <div className="file-line add" key={i}>{l.text}</div>) : <p className="muted">No added lines.</p>}
+          <h3>Removed lines</h3>
+          {removed.length ? removed.slice(0, 8).map((l, i) => <div className="file-line del" key={i}>{l.text}</div>) : <p className="muted">No removed lines.</p>}
+          <details className="detail-box">
+            <summary>Read full patch detail</summary>
+            {renderRich(run.patch)}
+          </details>
+        </section>
+      </>
+    );
+  }
+
+  function renderSettings() {
+    return (
+      <>
+        <h1>Settings</h1>
+        <p className="muted">Connection and safety settings for this dashboard.</p>
+        <section className="card">
+          <h2>Backend</h2>
+          <div className="setting-row"><span>API URL</span><code>{API_URL}</code></div>
+          <div className="setting-row"><span>Status</span><b>{health ? `${health.status} · LLM mode: ${health.llm_mode}` : healthError || "Checking…"}</b></div>
+          <div className="row">
+            <button className="btn ghost" onClick={() => { setHealth(null); setHealthError(""); getHealth().then(setHealth).catch(() => setHealthError("Backend health check failed.")); }}>Check backend again</button>
+            <button className="btn ghost" onClick={() => refreshRuns()}>Refresh runs</button>
+          </div>
+        </section>
+        <section className="card">
+          <h2>Safety</h2>
+          <div className="setting-row"><span>Pull request creation</span><b>Dry-run only</b></div>
+          <p className="muted">Real PR creation stays off until it is explicitly enabled on the backend. Human approval is always required before merge.</p>
+          <div className="setting-row"><span>Human approval</span><b>Always required</b></div>
+        </section>
+        <section className="card">
+          <h2>Defaults</h2>
+          <label className="field">Default repository<input value={repo} onChange={(e) => setRepo(e.target.value)} /></label>
+          <p className="muted">Used when you start a new run from Orchestration.</p>
+        </section>
+      </>
+    );
+  }
+
   return (
     <div className="shell">
       <header className="topbar">
@@ -99,20 +423,19 @@ export default function Home() {
         <div className="repo-crumb">{run?.repo || repo} · issue-to-PR pipeline</div>
         <span className="live">Live</span>
         <button className="btn ghost hide-sm" disabled title="PR creation stays dry-run until explicitly enabled">Apply Changes Locally</button>
-        <a href="#human-review"><button className="btn">Review</button></a>
+        <a href="#human-review" onClick={() => go("orchestration")}><button className="btn">Review</button></a>
       </header>
 
       <div className="layout">
         {sidebarOpen && <button className="backdrop" aria-label="Close sidebar" onClick={() => setSidebarOpen(false)} />}
         <aside className={sidebarOpen ? "sidebar open" : "sidebar"}>
-          <div className="navitem active">◈ Orchestration</div>
-          <div className="navitem">◎ Agents</div>
-          <div className="navitem">▷ Runs</div>
-          <div className="navitem">▦ Tasks</div>
-          <div className="navitem">▤ Files</div>
-          <div className="navitem">⚙ Settings</div>
+          {NAV.map((item) => (
+            <button key={item.id} className={view === item.id ? "navitem active" : "navitem"} onClick={() => go(item.id)} aria-current={view === item.id ? "page" : undefined}>
+              {item.icon} {item.label}
+            </button>
+          ))}
           <input className="search" placeholder="Search tasks" value={query} onChange={(e) => setQuery(e.target.value)} />
-          <button className="btn" onClick={() => { setShowForm(true); setSidebarOpen(false); }}>+ New Task</button>
+          <button className="btn" onClick={() => { setShowForm(true); go("orchestration"); }}>+ New Task</button>
           <div className="group-label">Action Needed</div>
           {actionNeeded.length ? actionNeeded.map(taskButton) : <p className="muted">No runs waiting for review.</p>}
           <div className="group-label">Running</div>
@@ -122,56 +445,12 @@ export default function Home() {
         </aside>
 
         <main className="center">
-          {showForm || !run ? (
-            <section className="card">
-              <h1>New issue run</h1>
-              <p className="muted">A multi-agent AI dev team turns a GitHub bug issue into a tested, human-approved pull request.</p>
-              <label className="field">Repository<input value={repo} onChange={(e) => setRepo(e.target.value)} /></label>
-              <label className="field">Issue title<input value={title} onChange={(e) => setTitle(e.target.value)} /></label>
-              <label className="field">Issue body<textarea rows={4} value={body} onChange={(e) => setBody(e.target.value)} /></label>
-              <button className="btn" onClick={start} disabled={loading}>{loading ? "Running…" : "Start agents"}</button>
-              {error && <p className="error">{error}</p>}
-            </section>
-          ) : (
-            <>
-              <h1>{run.issue_title}</h1>
-              <div className="row"><span className="badge">{run.status}</span><span className="muted">Run {run.run_id} · attempts {run.attempts ?? 0}</span></div>
-              <div className="pipeline">
-                {stages.map((s) => <div key={s.name} className={stageClass(s.done, s.active)}><b>{s.done ? "✓ " : ""}{s.name}</b>{s.detail}</div>)}
-              </div>
-
-              <section className="card">
-                <h2>Agent work</h2>
-                {run.analysis && <div className="msg"><div className="who">Issue Analyst</div><p>{run.analysis}</p></div>}
-                {run.plan && <div className="msg"><div className="who">Planner</div><p>{run.plan}</p></div>}
-                {run.investigation && <div className="msg"><div className="who">Code Investigator</div><p>{run.investigation}</p><span className="chip">{diff.file}</span></div>}
-                {run.patch && <div className="msg"><div className="who">Developer Agent</div><p>Patch proposed and sent to testing and review.</p><span className="chip">{diff.file} <span className="adds">+{diff.adds}</span> <span className="dels">-{diff.dels}</span></span></div>}
-                <div className="summary">
-                  <b>Summary</b><br />
-                  {run.test_result || "Tests pending."}<br />
-                  {run.review || "Review pending."}
-                  {run.pr_url && <><br />Draft PR: {run.pr_url}</>}
-                </div>
-                <h3>Output</h3>
-                <div className="console">{`> Running test suite...
-> ${run.test_result || "Waiting for tests"}
-> ${run.review || "Waiting for review"}
-> ${run.status === "ready_for_merge" ? "Ready for PR" : "Waiting for human approval"}`}</div>
-                {error && <p className="error">{error}</p>}
-              </section>
-
-              {run.status === "awaiting_human_review" && (
-                <section className="followup" id="human-review">
-                  <textarea placeholder="Follow-up on this task… add feedback for the agents" value={feedback} onChange={(e) => setFeedback(e.target.value)} />
-                  <div className="row">
-                    <button className="btn green" onClick={() => act("approve")} disabled={loading}>Approve</button>
-                    <button className="btn ghost" onClick={() => act("request-changes")} disabled={loading}>Request changes</button>
-                    <span className="muted">Human-in-the-loop: nothing merges without your approval.</span>
-                  </div>
-                </section>
-              )}
-            </>
-          )}
+          {view === "orchestration" && renderOrchestration()}
+          {view === "agents" && renderAgents()}
+          {view === "runs" && renderRuns()}
+          {view === "tasks" && renderTasks()}
+          {view === "files" && renderFiles()}
+          {view === "settings" && renderSettings()}
         </main>
 
         <section className="diffpanel">

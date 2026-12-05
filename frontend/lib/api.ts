@@ -21,6 +21,14 @@ export type Run = {
   events?: RunEvent[];
 };
 
+export type Health = { status: string; service: string; llm_mode: string };
+
+export async function getHealth(): Promise<Health> {
+  const res = await fetch(`${API_URL}/health`);
+  if (!res.ok) throw new Error("Failed to check backend health");
+  return res.json();
+}
+
 export async function createRun(repo: string, issue_title: string, issue_body: string): Promise<Run> {
   const res = await fetch(`${API_URL}/runs`, {
     method: "POST",
