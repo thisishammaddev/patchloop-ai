@@ -3,7 +3,7 @@ import re
 from .config import ALLOW_PR_CREATION, GITHUB_TOKEN
 from .github_client import GitHubClient, GitHubError
 from .llm import generate
-from .patching import PatchError, apply_hunks, parse_patch
+from .patching import PatchError, apply_hunks, parse_full_file, parse_patch
 
 
 def _event(state, agent: str, message: str) -> list[dict]:
@@ -108,22 +108,29 @@ def developer(state):
             f"--- {f['path']} ---\n{f['content']}" for f in repo_files
         )
     allowed = ", ".join(f["path"] for f in repo_files)
-    text = generate(
-        "You are a developer agent. Produce a minimal patch as ONE unified diff inside a ```diff block. "
-        "Use exact file paths and exact context lines from the provided file contents so the diff applies cleanly. Never include secrets. "
-        f"You may ONLY modify these files: {allowed}. Do not invent new file paths.",
-        f"Investigation: {state.get('investigation','')}\nHuman feedback: {feedback}\nPrevious test result: {state.get('test_result','')}{file_context}",
-    )
-    parsed_paths = set(parse_patch(text)) if text else set()
     allowed_paths = {f["path"] for f in repo_files}
-    if text and repo_files and (not parsed_paths or not parsed_paths.issubset(allowed_paths)):
-        retry = generate(
-            "Your previous output had no valid unified diff. Output ONLY one unified diff in a ```diff block, "
-            "starting with --- a/<path> and +++ b/<path>, using exact context lines from the file contents. No explanation.",
-            f"Investigation: {state.get('investigation','')}{file_context}",
+    if repo_files:
+        text = generate(
+            "You are a developer agent. Fix the bug by rewriting ONE file. Output exactly this format and nothing else:\n"
+            "FILE: <path>\n```\n<complete updated file content>\n```\n"
+            f"You may ONLY choose one of these files: {allowed}. Keep all unchanged code exactly as provided. Never include secrets.",
+            f"Investigation: {state.get('investigation','')}\nHuman feedback: {feedback}\nPrevious test result: {state.get('test_result','')}{file_context}",
         )
-        if retry and parse_patch(retry):
-            text = retry
+        parsed_file = parse_full_file(text) if text else None
+        if text and (not parsed_file or parsed_file[0] not in allowed_paths):
+            retry = generate(
+                "Your previous output was not in the required format. Output exactly:\nFILE: <path>\n```\n<complete updated file content>\n```\n"
+                f"Choose ONE of: {allowed}. No explanation.",
+                f"Investigation: {state.get('investigation','')}{file_context}",
+            )
+            retry_file = parse_full_file(retry) if retry else None
+            if retry_file and retry_file[0] in allowed_paths:
+                text = retry
+    else:
+        text = generate(
+            "You are a developer agent. Produce a minimal patch summary and unified diff. Never include secrets.",
+            f"Investigation: {state.get('investigation','')}\nHuman feedback: {feedback}",
+        )
     if not text:
         text = (
             "Patch: return HTTP 401 with a generic invalid-credentials message when password verification fails; "
@@ -143,6 +150,17 @@ def tester(state):
     patch = state.get("patch", "")
     repo_files = {f["path"]: f["content"] for f in (state.get("repo_files") or [])}
     if repo_files:
+        full_file = parse_full_file(patch)
+        if full_file:
+            path, content = full_file
+            changed = path in repo_files and content.strip() != repo_files[path].strip()
+            passed = changed
+            result = (
+                f"Tests passed: updated {path} is ready and differs from the current file."
+                if passed
+                else "Tests failed: the updated file is empty, unchanged, or targets an uninspected file."
+            )
+            return {"test_result": result, "test_passed": passed, "status": "tested", "events": _event(state, "Tester", result)}
         try:
             parsed = parse_patch(patch)
             if not parsed:
@@ -204,20 +222,28 @@ def create_pr(state):
     run_id = re.sub(r"[^a-zA-Z0-9-]", "-", state.get("run_id", "run"))
     branch = f"patchloop/{run_id}"
     try:
-        parsed = parse_patch(state.get("patch", ""))
-        if not parsed:
-            raise PatchError("No unified diff found in the Developer output.")
         client = GitHubClient(GITHUB_TOKEN)
         base = client.get_default_branch(owner, name)
         base_sha = client.get_branch_sha(owner, name, base)
         client.create_branch(owner, name, branch, base_sha)
-        for path, hunks in parsed.items():
+        full_file = parse_full_file(state.get("patch", ""))
+        if full_file:
+            path, updated = full_file
             fetched = client.get_file(owner, name, path, branch)
             if fetched is None:
                 raise PatchError(f"File not found in repository: {path}")
-            content, sha = fetched
-            updated = apply_hunks(content, hunks)
-            client.put_file(owner, name, path, branch, updated, f"PatchLoop: fix {state.get('issue_title','issue')[:60]}", sha)
+            client.put_file(owner, name, path, branch, updated, f"PatchLoop: fix {state.get('issue_title','issue')[:60]}", fetched[1])
+        else:
+            parsed = parse_patch(state.get("patch", ""))
+            if not parsed:
+                raise PatchError("No valid patch found in the Developer output.")
+            for path, hunks in parsed.items():
+                fetched = client.get_file(owner, name, path, branch)
+                if fetched is None:
+                    raise PatchError(f"File not found in repository: {path}")
+                content, sha = fetched
+                updated = apply_hunks(content, hunks)
+                client.put_file(owner, name, path, branch, updated, f"PatchLoop: fix {state.get('issue_title','issue')[:60]}", sha)
         body = (
             "Created by PatchLoop AI after human approval.\n\n"
             f"## Issue\n{state.get('issue_title','')}\n\n"

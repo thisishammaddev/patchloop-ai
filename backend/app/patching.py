@@ -22,6 +22,20 @@ def extract_diff(text: str) -> str:
     return "\n".join(lines[start:])
 
 
+def parse_full_file(text: str) -> tuple[str, str] | None:
+    """Parse 'FILE: <path>' followed by a fenced code block with full file content."""
+    if not text:
+        return None
+    match = re.search(r"FILE:\s*(\S+)\s*\n```[a-zA-Z]*\n(.*?)```", text, re.DOTALL)
+    if not match:
+        return None
+    path = match.group(1).strip().strip("`")
+    content = match.group(2)
+    if not path or not content.strip():
+        return None
+    return path, content if content.endswith("\n") else content + "\n"
+
+
 def parse_patch(text: str) -> dict[str, list[dict]]:
     """Group hunks by target file path."""
     diff = extract_diff(text)
