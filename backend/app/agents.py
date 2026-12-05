@@ -112,6 +112,14 @@ def developer(state):
         "Use exact file paths and exact context lines from the provided file contents so the diff applies cleanly. Never include secrets.",
         f"Investigation: {state.get('investigation','')}\nHuman feedback: {feedback}{file_context}",
     )
+    if text and repo_files and not parse_patch(text):
+        retry = generate(
+            "Your previous output had no valid unified diff. Output ONLY one unified diff in a ```diff block, "
+            "starting with --- a/<path> and +++ b/<path>, using exact context lines from the file contents. No explanation.",
+            f"Investigation: {state.get('investigation','')}{file_context}",
+        )
+        if retry and parse_patch(retry):
+            text = retry
     if not text:
         text = (
             "Patch: return HTTP 401 with a generic invalid-credentials message when password verification fails; "

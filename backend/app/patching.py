@@ -13,7 +13,10 @@ def extract_diff(text: str) -> str:
     fenced = re.search(r"```(?:diff)?\n(.*?)```", text, re.DOTALL)
     candidate = fenced.group(1) if fenced else text
     lines = candidate.splitlines()
-    start = next((i for i, line in enumerate(lines) if line.startswith("--- ")), None)
+    start = next(
+        (i for i, line in enumerate(lines) if line.startswith(("--- ", "+++ ", "diff --git"))),
+        None,
+    )
     if start is None:
         return ""
     return "\n".join(lines[start:])
@@ -26,8 +29,15 @@ def parse_patch(text: str) -> dict[str, list[dict]]:
     current_file = None
     current_hunk = None
     for line in diff.splitlines():
-        if line.startswith("+++ b/"):
-            current_file = line[6:].strip()
+        if line.startswith("diff --git "):
+            parts = line.split()
+            if len(parts) >= 4:
+                current_file = parts[3][2:] if parts[3].startswith("b/") else parts[3]
+                files.setdefault(current_file, [])
+            current_hunk = None
+        elif line.startswith("+++ "):
+            path = line[4:].strip()
+            current_file = path[2:] if path.startswith("b/") else path
             files.setdefault(current_file, [])
             current_hunk = None
         elif line.startswith("@@"):
