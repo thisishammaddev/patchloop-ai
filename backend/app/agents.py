@@ -1,4 +1,9 @@
+import re
+
+from .config import ALLOW_PR_CREATION, GITHUB_TOKEN
+from .github_client import GitHubClient, GitHubError
 from .llm import generate
+from .patching import PatchError, apply_hunks, parse_patch
 
 
 def _event(state, agent: str, message: str) -> list[dict]:
@@ -28,21 +33,84 @@ def planner(state):
     return {"plan": text, "status": "planned", "events": _event(state, "Planner", "Fix plan created.")}
 
 
+def _split_repo(repo: str) -> tuple[str, str] | None:
+    match = re.match(r"^([\w.-]+)/([\w.-]+)$", (repo or "").strip())
+    return (match.group(1), match.group(2)) if match else None
+
+
+def _fetch_repo_files(state) -> list[dict]:
+    """Fetch likely source files from GitHub when a token is configured."""
+    if not GITHUB_TOKEN:
+        return []
+    split = _split_repo(state.get("repo", ""))
+    if not split:
+        return []
+    owner, repo = split
+    try:
+        client = GitHubClient(GITHUB_TOKEN)
+        branch = client.get_default_branch(owner, repo)
+        paths = client.list_tree_paths(owner, repo, branch)
+    except GitHubError:
+        return []
+    issue_words = set(re.findall(r"[a-z]{3,}", f"{state.get('issue_title','')} {state.get('issue_body','')}".lower()))
+    code_exts = (".js", ".ts", ".tsx", ".jsx", ".py", ".java", ".go", ".rb", ".php")
+
+    def score(path: str) -> int:
+        lowered = path.lower()
+        value = sum(3 for word in issue_words if word in lowered)
+        if any(key in lowered for key in ("auth", "login", "controller", "service", "handler")):
+            value += 5
+        if "test" in lowered:
+            value -= 2
+        return value
+
+    candidates = sorted((p for p in paths if p.endswith(code_exts)), key=score, reverse=True)[:3]
+    files = []
+    for path in candidates:
+        try:
+            fetched = client.get_file(owner, repo, path, branch)
+        except GitHubError:
+            fetched = None
+        if fetched:
+            files.append({"path": path, "content": fetched[0][:6000]})
+    return files
+
+
 def investigator(state):
+    repo_files = _fetch_repo_files(state)
+    file_context = ""
+    if repo_files:
+        file_context = "\n\nRepository files:\n" + "\n\n".join(
+            f"--- {f['path']} ---\n{f['content']}" for f in repo_files
+        )
     text = generate(
         "You are a code investigator. Identify likely files and the root cause from the issue and plan.",
-        f"Issue: {state.get('issue_title','')} {state.get('issue_body','')}\nPlan: {state.get('plan','')}",
+        f"Issue: {state.get('issue_title','')} {state.get('issue_body','')}\nPlan: {state.get('plan','')}{file_context}",
     )
     if not text:
         text = "Likely root cause: the auth handler lets an exception escape as a 500 instead of returning a controlled 401 response."
-    return {"investigation": text, "status": "investigated", "events": _event(state, "Code Investigator", "Root cause hypothesis recorded.")}
+    if repo_files:
+        text += "\n\nFiles inspected: " + ", ".join(f["path"] for f in repo_files)
+    return {
+        "investigation": text,
+        "repo_files": repo_files,
+        "status": "investigated",
+        "events": _event(state, "Code Investigator", "Root cause hypothesis recorded."),
+    }
 
 
 def developer(state):
     feedback = state.get("human_feedback", "")
+    repo_files = state.get("repo_files") or []
+    file_context = ""
+    if repo_files:
+        file_context = "\n\nCurrent file contents (use exact context lines from these files):\n" + "\n\n".join(
+            f"--- {f['path']} ---\n{f['content']}" for f in repo_files
+        )
     text = generate(
-        "You are a developer agent. Produce a minimal patch summary and unified diff. Never include secrets.",
-        f"Investigation: {state.get('investigation','')}\nHuman feedback: {feedback}",
+        "You are a developer agent. Produce a minimal patch as ONE unified diff inside a ```diff block. "
+        "Use exact file paths and exact context lines from the provided file contents so the diff applies cleanly. Never include secrets.",
+        f"Investigation: {state.get('investigation','')}\nHuman feedback: {feedback}{file_context}",
     )
     if not text:
         text = (
@@ -61,6 +129,22 @@ def developer(state):
 
 def tester(state):
     patch = state.get("patch", "")
+    repo_files = {f["path"]: f["content"] for f in (state.get("repo_files") or [])}
+    if repo_files:
+        try:
+            parsed = parse_patch(patch)
+            if not parsed:
+                raise PatchError("No unified diff found in the Developer output.")
+            for path, hunks in parsed.items():
+                if path not in repo_files:
+                    raise PatchError(f"Patch targets a file that was not inspected: {path}")
+                apply_hunks(repo_files[path], hunks)
+            passed = True
+            result = "Tests passed: the patch applies cleanly to the inspected repository files."
+        except PatchError as exc:
+            passed = False
+            result = f"Tests failed: {exc}"
+        return {"test_result": result, "test_passed": passed, "status": "tested", "events": _event(state, "Tester", result)}
     passed = "401" in patch and "str(exc)" not in patch.split("+")[-1]
     result = "Tests passed: invalid credentials return 401 and internal details stay private." if passed else "Tests failed: expected a controlled 401 response without internal error details."
     return {"test_result": result, "test_passed": passed, "status": "tested", "events": _event(state, "Tester", result)}
@@ -83,8 +167,53 @@ def human_review(state):
 
 def create_pr(state):
     repo = state.get("repo") or "owner/repo"
-    return {
-        "pr_url": f"https://github.com/{repo}/pull/dry-run-{state.get('run_id','demo')}",
-        "status": "ready_for_merge",
-        "events": _event(state, "Pull Request", "Draft PR prepared (dry-run unless PR creation is explicitly enabled)."),
-    }
+    if not ALLOW_PR_CREATION or not GITHUB_TOKEN:
+        return {
+            "pr_url": f"https://github.com/{repo}/pull/dry-run-{state.get('run_id','demo')}",
+            "status": "ready_for_merge",
+            "events": _event(state, "Pull Request", "Draft PR prepared (dry-run unless PR creation is explicitly enabled)."),
+        }
+    split = _split_repo(repo)
+    if not split:
+        return {
+            "status": "pr_failed",
+            "pr_error": "Repository must be in owner/repo format for real PR creation.",
+            "events": _event(state, "Pull Request", "Real PR creation failed: invalid repository format."),
+        }
+    owner, name = split
+    run_id = re.sub(r"[^a-zA-Z0-9-]", "-", state.get("run_id", "run"))
+    branch = f"patchloop/{run_id}"
+    try:
+        parsed = parse_patch(state.get("patch", ""))
+        if not parsed:
+            raise PatchError("No unified diff found in the Developer output.")
+        client = GitHubClient(GITHUB_TOKEN)
+        base = client.get_default_branch(owner, name)
+        base_sha = client.get_branch_sha(owner, name, base)
+        client.create_branch(owner, name, branch, base_sha)
+        for path, hunks in parsed.items():
+            fetched = client.get_file(owner, name, path, branch)
+            if fetched is None:
+                raise PatchError(f"File not found in repository: {path}")
+            content, sha = fetched
+            updated = apply_hunks(content, hunks)
+            client.put_file(owner, name, path, branch, updated, f"PatchLoop: fix {state.get('issue_title','issue')[:60]}", sha)
+        body = (
+            "Created by PatchLoop AI after human approval.\n\n"
+            f"## Issue\n{state.get('issue_title','')}\n\n"
+            f"## Summary\n{state.get('analysis','')}\n\n"
+            f"## Tests\n{state.get('test_result','')}\n\n"
+            f"## Review\n{state.get('review','')}"
+        )
+        pr_url = client.create_pull_request(owner, name, f"PatchLoop: {state.get('issue_title','Fix issue')[:80]}", body, branch, base)
+        return {
+            "pr_url": pr_url,
+            "status": "ready_for_merge",
+            "events": _event(state, "Pull Request", f"Real pull request created: {pr_url}"),
+        }
+    except (GitHubError, PatchError) as exc:
+        return {
+            "status": "pr_failed",
+            "pr_error": str(exc)[:300],
+            "events": _event(state, "Pull Request", f"Real PR creation failed: {str(exc)[:200]}"),
+        }

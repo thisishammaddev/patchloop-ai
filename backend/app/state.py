@@ -19,4 +19,6 @@ class PatchLoopState(TypedDict, total=False):
     status: str
     attempts: int
     pr_url: str
+    pr_error: str
+    repo_files: list[dict]
     events: list[dict]
