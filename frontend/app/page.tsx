@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { API_URL, createRun, decide, getHealth, listRuns, sendChat, type ChatMessage, type Health, type Run } from "../lib/api";
 
 type DiffLine = { kind: "add" | "del" | "ctx" | "meta"; text: string };
-type View = "orchestration" | "agents" | "runs" | "tasks" | "files" | "settings" | "chat";
+type View = "orchestration" | "agents" | "runs" | "tasks" | "files" | "settings";
 
 function parseDiff(patch?: string): { file: string; adds: number; dels: number; lines: DiffLine[] } {
   const raw = (patch || "").split("\n");
@@ -75,7 +75,6 @@ const NAV: { id: View; label: string; icon: string }[] = [
   { id: "tasks", label: "Tasks", icon: "▦" },
   { id: "files", label: "Files", icon: "▤" },
   { id: "settings", label: "Settings", icon: "⚙" },
-  { id: "chat", label: "Assistant", icon: "✦" },
 ];
 
 export default function Home() {
@@ -96,6 +95,7 @@ export default function Home() {
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatInput, setChatInput] = useState("");
   const [chatLoading, setChatLoading] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
 
   useEffect(() => {
     listRuns().then(setRuns).catch(() => undefined);
@@ -444,30 +444,29 @@ export default function Home() {
     );
   }
 
-  function renderChat() {
+  function renderChatWindow() {
     const chips = ["What is happening now?", "Explain this fix simply", "Why did it fail?", "Approve this run"];
     return (
-      <>
-        <h1>Assistant</h1>
-        <p className="muted">Ask anything about this project. The assistant knows the selected run, its diff, tests, review, and recent runs — and it can approve, ask for changes, or start a run when you ask it to.</p>
-        <section className="card chat-card">
-          <div className="chat-context"><b>Context:</b> {run ? `${run.repo} · ${run.issue_title} · ${run.status}` : "No run selected. Pick a run from Runs, or ask a general question."}</div>
-          <div className="chat-log">
-            {chatMessages.length ? chatMessages.map((m, i) => (
-              <div key={i} className={m.role === "user" ? "chat-msg user" : "chat-msg assistant"}>{renderRich(m.content)}</div>
-            )) : <p className="muted">No messages yet. Try one of the quick questions below.</p>}
-            {chatLoading && <p className="muted">Assistant is thinking…</p>}
-          </div>
-          <div className="chips">
-            {chips.map((chip) => <button key={chip} className="chip-btn" onClick={() => sendChatMessage(chip)} disabled={chatLoading}>{chip}</button>)}
-          </div>
-          <div className="chat-input-row">
-            <input autoComplete="off" placeholder="Ask about the run, the fix, or the project…" value={chatInput} onChange={(e) => setChatInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") sendChatMessage(); }} disabled={chatLoading} />
-            <button className="btn" onClick={() => sendChatMessage()} disabled={chatLoading || !chatInput.trim()}>Send</button>
-          </div>
-          <p className="muted">The assistant only runs an action when you ask it to, and only on the selected run.</p>
-        </section>
-      </>
+      <section className="chat-window" aria-label="Assistant chat">
+        <div className="chat-window-head">
+          <div className="chat-window-title"><b>✦ Assistant</b><span>{run ? `${run.repo} · ${run.status}` : "Ask about the project"}</span></div>
+          <button className="chat-close" aria-label="Close assistant" onClick={() => setChatOpen(false)}>✕</button>
+        </div>
+        <div className="chat-context"><b>Context:</b> {run ? `${run.issue_title} · ${run.status}` : "No run selected. Pick a run from Runs, or ask a general question."}</div>
+        <div className="chat-log">
+          {chatMessages.length ? chatMessages.map((m, i) => (
+            <div key={i} className={m.role === "user" ? "chat-msg user" : "chat-msg assistant"}>{renderRich(m.content)}</div>
+          )) : <p className="muted">No messages yet. Try one of the quick questions below.</p>}
+          {chatLoading && <p className="muted">Assistant is thinking…</p>}
+        </div>
+        <div className="chips">
+          {chips.map((chip) => <button key={chip} className="chip-btn" onClick={() => sendChatMessage(chip)} disabled={chatLoading}>{chip}</button>)}
+        </div>
+        <div className="chat-input-row">
+          <input autoComplete="off" placeholder="Ask about the run, the fix, or the project…" value={chatInput} onChange={(e) => setChatInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") sendChatMessage(); }} disabled={chatLoading} />
+          <button className="btn" onClick={() => sendChatMessage()} disabled={chatLoading || !chatInput.trim()}>Send</button>
+        </div>
+      </section>
     );
   }
 
@@ -507,7 +506,6 @@ export default function Home() {
           {view === "tasks" && renderTasks()}
           {view === "files" && renderFiles()}
           {view === "settings" && renderSettings()}
-          {view === "chat" && renderChat()}
         </main>
 
         <section className="diffpanel">
@@ -530,6 +528,11 @@ export default function Home() {
           </div>
         </section>
       </div>
+
+      {chatOpen && renderChatWindow()}
+      <button className="chat-fab" aria-label={chatOpen ? "Close assistant" : "Open assistant"} onClick={() => setChatOpen((open) => !open)}>
+        <span className="chat-fab-icon">{chatOpen ? "✕" : "✦"}</span><span>Assistant</span>
+      </button>
     </div>
   );
 }
