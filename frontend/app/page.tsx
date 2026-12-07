@@ -420,7 +420,7 @@ export default function Home() {
       <header className="topbar">
         <button className="menu-btn" aria-label="Toggle task sidebar" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen((open) => !open)}>☰</button>
         <div className="logo">Patch<span>Loop</span> AI</div>
-        <div className="repo-crumb">{run?.repo || repo} · issue-to-PR pipeline</div>
+        <div className="repo-crumb">ISSUE-TO PR</div>
         <span className="live">Live</span>
         <button className="btn ghost hide-sm" disabled title="PR creation stays dry-run until explicitly enabled">Apply Changes Locally</button>
         <a href="#human-review" onClick={() => go("orchestration")}><button className="btn">Review</button></a>
