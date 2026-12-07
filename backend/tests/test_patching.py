@@ -96,6 +96,48 @@ def test_create_pr_real_flow_with_fake_github(monkeypatch):
     assert "status: 401" in calls["put"][1]
 
 
+def test_fetch_repo_files_includes_readme(monkeypatch):
+    """The Investigator must inspect README files too, so the Developer
+    targets the real filename (e.g. README, not an invented README.md)."""
+    from app.github_client import GitHubClient
+
+    class FakeClient:
+        def __init__(self, token):
+            pass
+
+        def get_default_branch(self, owner, repo):
+            return "master"
+
+        def list_tree_paths(self, owner, repo, ref):
+            return ["README", "src/app.js", "docs/guide.md"]
+
+        def get_file(self, owner, repo, path, ref):
+            return (f"content of {path}", "sha")
+
+    monkeypatch.setattr(agents, "GITHUB_TOKEN", "test-token")
+    monkeypatch.setattr(agents, "GitHubClient", FakeClient)
+    files = agents._fetch_repo_files({"repo": "octocat/Hello-World", "issue_title": "README does not explain", "issue_body": "Add a description to the README"})
+    paths = [f["path"] for f in files]
+    assert "README" in paths
+
+
+def test_create_fork_returns_existing_fork_on_422(monkeypatch):
+    from app.github_client import GitHubClient, GitHubError
+
+    client = GitHubClient("test-token")
+
+    def fake_request(method, path, json_body=None):
+        if path.endswith("/forks"):
+            raise GitHubError("GitHub API 422: fork already exists")
+        if path == "/user":
+            return {"login": "helper"}
+        raise AssertionError(path)
+
+    monkeypatch.setattr(client, "_request", fake_request)
+    fork = client.create_fork("octocat", "Hello-World")
+    assert fork["full_name"] == "helper/Hello-World"
+
+
 def test_tester_accepts_generic_diff_without_repo_files(monkeypatch):
     """The Tester must not assume every issue is the login bug: a valid
     README diff passes even with no inspected repo files."""

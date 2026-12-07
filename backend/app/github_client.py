@@ -49,8 +49,15 @@ class GitHubClient:
         return data.get("login", "")
 
     def create_fork(self, owner: str, repo: str) -> dict:
-        """Fork a repository into the token owner's account. Returns the fork data."""
-        return self._request("POST", f"/repos/{owner}/{repo}/forks", {})
+        """Fork a repository into the token owner's account. Returns the fork data.
+        If the fork already exists, returns the existing fork instead of failing."""
+        try:
+            return self._request("POST", f"/repos/{owner}/{repo}/forks", {})
+        except GitHubError as exc:
+            if "422" not in str(exc):
+                raise
+            user = self.get_authenticated_user()
+            return {"owner": {"login": user}, "full_name": f"{user}/{repo}"}
 
     def wait_for_repo(self, owner: str, repo: str, attempts: int = 12, delay: float = 5.0) -> None:
         """Wait until a repository (e.g. a just-created fork) exists. Raises after the timeout."""

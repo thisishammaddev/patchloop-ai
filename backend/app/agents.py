@@ -58,18 +58,25 @@ def _fetch_repo_files(state) -> list[dict]:
     except GitHubError:
         return []
     issue_words = set(re.findall(r"[a-z]{3,}", f"{state.get('issue_title','')} {state.get('issue_body','')}".lower()))
-    code_exts = (".js", ".ts", ".tsx", ".jsx", ".py", ".java", ".go", ".rb", ".php")
+    code_exts = (".js", ".ts", ".tsx", ".jsx", ".py", ".java", ".go", ".rb", ".php", ".md", ".txt", ".rst")
 
     def score(path: str) -> int:
         lowered = path.lower()
         value = sum(3 for word in issue_words if word in lowered)
         if any(key in lowered for key in ("auth", "login", "controller", "service", "handler")):
             value += 5
+        if "readme" in lowered:
+            value += 5
         if "test" in lowered:
             value -= 2
         return value
 
-    candidates = sorted((p for p in paths if p.endswith(code_exts)), key=score, reverse=True)[:5]
+    def is_candidate(path: str) -> bool:
+        lowered = path.lower()
+        # Code and docs files, plus extensionless README files.
+        return lowered.endswith(code_exts) or lowered.rsplit("/", 1)[-1] == "readme"
+
+    candidates = sorted((p for p in paths if is_candidate(p)), key=score, reverse=True)[:5]
     files = []
     for path in candidates:
         try:
