@@ -295,7 +295,7 @@ button.navitem.active { background: linear-gradient(90deg, rgba(59, 130, 246, .2
 
 /* ---------- Floating assistant ---------- */
 .chat-fab {
-  position: fixed; right: 20px; bottom: 20px; z-index: 70;
+  position: fixed; right: 20px; bottom: 72px; z-index: 100;
   display: inline-flex; align-items: center; gap: 8px;
   padding: 13px 18px; border-radius: 999px;
   background: linear-gradient(135deg, #2563eb, #06b6d4);
@@ -309,7 +309,7 @@ button.navitem.active { background: linear-gradient(90deg, rgba(59, 130, 246, .2
 .chat-fab-icon { font-size: 16px; line-height: 1; }
 
 .chat-window {
-  position: fixed; right: 20px; bottom: 86px; z-index: 70;
+  position: fixed; right: 20px; bottom: 138px; z-index: 100;
   width: min(400px, calc(100vw - 32px));
   height: min(560px, calc(100dvh - 130px));
   display: flex; flex-direction: column; gap: 10px;
@@ -335,6 +335,6 @@ button.navitem.active { background: linear-gradient(90deg, rgba(59, 130, 246, .2
 .chat-window .chat-log { flex: 1; min-height: 120px; max-height: none; }
 .chat-window .chat-msg { max-width: 94%; }
 @media (max-width: 640px) {
-  .chat-fab { right: 14px; bottom: 14px; padding: 12px 15px; }
-  .chat-window { right: 12px; bottom: 74px; width: calc(100vw - 24px); height: min(520px, calc(100dvh - 110px)); }
+  .chat-fab { right: 14px; bottom: 66px; padding: 12px 15px; }
+  .chat-window { right: 12px; bottom: 126px; width: calc(100vw - 24px); height: min(520px, calc(100dvh - 110px)); }
 }
