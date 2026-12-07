@@ -23,6 +23,26 @@ export type Run = {
 
 export type Health = { status: string; service: string; llm_mode: string };
 
+export type ChatMessage = { role: "user" | "assistant"; content: string };
+
+export type ChatResponse = {
+  reply: string;
+  action: { type: string; run_id?: string; repo?: string; issue_title?: string; issue_body?: string; feedback?: string } | null;
+  action_result: { status: string; message: string; pr_url?: string; run_id?: string } | null;
+  run_id: string | null;
+  run: Run | null;
+};
+
+export async function sendChat(message: string, runId?: string | null, history?: ChatMessage[]): Promise<ChatResponse> {
+  const res = await fetch(`${API_URL}/chat`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ message, run_id: runId || null, history: history || [] }),
+  });
+  if (!res.ok) throw new Error("Failed to send chat message");
+  return res.json();
+}
+
 export async function getHealth(): Promise<Health> {
   const res = await fetch(`${API_URL}/health`);
   if (!res.ok) throw new Error("Failed to check backend health");

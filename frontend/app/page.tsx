@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { API_URL, createRun, decide, getHealth, listRuns, type Health, type Run } from "../lib/api";
+import { API_URL, createRun, decide, getHealth, listRuns, sendChat, type ChatMessage, type Health, type Run } from "../lib/api";
 
 type DiffLine = { kind: "add" | "del" | "ctx" | "meta"; text: string };
-type View = "orchestration" | "agents" | "runs" | "tasks" | "files" | "settings";
+type View = "orchestration" | "agents" | "runs" | "tasks" | "files" | "settings" | "chat";
 
 function parseDiff(patch?: string): { file: string; adds: number; dels: number; lines: DiffLine[] } {
   const raw = (patch || "").split("\n");
@@ -75,6 +75,7 @@ const NAV: { id: View; label: string; icon: string }[] = [
   { id: "tasks", label: "Tasks", icon: "▦" },
   { id: "files", label: "Files", icon: "▤" },
   { id: "settings", label: "Settings", icon: "⚙" },
+  { id: "chat", label: "Assistant", icon: "✦" },
 ];
 
 export default function Home() {
@@ -92,6 +93,9 @@ export default function Home() {
   const [view, setView] = useState<View>("orchestration");
   const [health, setHealth] = useState<Health | null>(null);
   const [healthError, setHealthError] = useState("");
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatInput, setChatInput] = useState("");
+  const [chatLoading, setChatLoading] = useState(false);
 
   useEffect(() => {
     listRuns().then(setRuns).catch(() => undefined);
@@ -133,6 +137,31 @@ export default function Home() {
       setRun(updated); await refreshRuns(updated);
     } catch { setError("Could not submit the human decision."); }
     finally { setLoading(false); }
+  }
+
+  async function sendChatMessage(text?: string) {
+    const message = (text ?? chatInput).trim();
+    if (!message || chatLoading) return;
+    setChatInput("");
+    const nextHistory: ChatMessage[] = [...chatMessages, { role: "user", content: message }];
+    setChatMessages(nextHistory);
+    setChatLoading(true);
+    try {
+      const res = await sendChat(message, run?.run_id || null, chatMessages);
+      const withReply: ChatMessage[] = [...nextHistory, { role: "assistant", content: res.reply }];
+      const finalMessages: ChatMessage[] = res.action_result
+        ? [...withReply, { role: "assistant", content: `Action: ${res.action_result.message}${res.action_result.pr_url ? ` PR: ${res.action_result.pr_url}` : ""}` }]
+        : withReply;
+      setChatMessages(finalMessages);
+      if (res.run) {
+        setRun(res.run);
+        await refreshRuns(res.run);
+      } else if (res.action_result?.status === "ok") {
+        await refreshRuns();
+      }
+    } catch {
+      setChatMessages((prev) => [...prev, { role: "assistant", content: "Sorry, the assistant is not reachable right now. Check the backend and try again." }]);
+    } finally { setChatLoading(false); }
   }
 
   function selectRun(r: Run) {
@@ -415,12 +444,39 @@ export default function Home() {
     );
   }
 
+  function renderChat() {
+    const chips = ["What is happening now?", "Explain this fix simply", "Why did it fail?", "Approve this run"];
+    return (
+      <>
+        <h1>Assistant</h1>
+        <p className="muted">Ask anything about this project. The assistant knows the selected run, its diff, tests, review, and recent runs — and it can approve, ask for changes, or start a run when you ask it to.</p>
+        <section className="card chat-card">
+          <div className="chat-context"><b>Context:</b> {run ? `${run.repo} · ${run.issue_title} · ${run.status}` : "No run selected. Pick a run from Runs, or ask a general question."}</div>
+          <div className="chat-log">
+            {chatMessages.length ? chatMessages.map((m, i) => (
+              <div key={i} className={m.role === "user" ? "chat-msg user" : "chat-msg assistant"}>{renderRich(m.content)}</div>
+            )) : <p className="muted">No messages yet. Try one of the quick questions below.</p>}
+            {chatLoading && <p className="muted">Assistant is thinking…</p>}
+          </div>
+          <div className="chips">
+            {chips.map((chip) => <button key={chip} className="chip-btn" onClick={() => sendChatMessage(chip)} disabled={chatLoading}>{chip}</button>)}
+          </div>
+          <div className="chat-input-row">
+            <input autoComplete="off" placeholder="Ask about the run, the fix, or the project…" value={chatInput} onChange={(e) => setChatInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") sendChatMessage(); }} disabled={chatLoading} />
+            <button className="btn" onClick={() => sendChatMessage()} disabled={chatLoading || !chatInput.trim()}>Send</button>
+          </div>
+          <p className="muted">The assistant only runs an action when you ask it to, and only on the selected run.</p>
+        </section>
+      </>
+    );
+  }
+
   return (
     <div className="shell">
       <header className="topbar">
         <button className="menu-btn" aria-label="Toggle task sidebar" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen((open) => !open)}>☰</button>
-        <div className="logo">Patch<span>Loop</span> AI</div>
-        <div className="repo-crumb">ISSUE-TO PR</div>
+        <div className="logo">IssueToPR <span>AI</span></div>
+        <div className="repo-crumb">GitHub Issue → Tested PR</div>
         <span className="live">Live</span>
         <button className="btn ghost hide-sm" disabled title="PR creation stays dry-run until explicitly enabled">Apply Changes Locally</button>
         <a href="#human-review" onClick={() => go("orchestration")}><button className="btn">Review</button></a>
@@ -451,6 +507,7 @@ export default function Home() {
           {view === "tasks" && renderTasks()}
           {view === "files" && renderFiles()}
           {view === "settings" && renderSettings()}
+          {view === "chat" && renderChat()}
         </main>
 
         <section className="diffpanel">

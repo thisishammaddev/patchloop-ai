@@ -276,3 +276,19 @@ button.navitem.active { background: linear-gradient(90deg, rgba(59, 130, 246, .2
 .file-line { font-family: ui-monospace, Menlo, monospace; font-size: 12px; line-height: 1.6; padding: 3px 10px; border-radius: 6px; overflow-x: auto; white-space: pre; margin-bottom: 4px; }
 .file-line.add { background: rgba(52, 211, 153, .12); color: #a7f3c9; }
 .file-line.del { background: rgba(251, 113, 133, .11); color: #fecdd3; }
+
+/* ---------- Chat: Assistant view ---------- */
+.chat-card { display: flex; flex-direction: column; gap: 12px; }
+.chat-context { font-size: 13px; color: var(--muted); background: rgba(10, 17, 30, .55); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; overflow-wrap: anywhere; }
+.chat-log { display: flex; flex-direction: column; gap: 10px; max-height: 52vh; overflow-y: auto; padding: 4px 2px; }
+.chat-msg { max-width: 92%; padding: 11px 13px; border-radius: 13px; font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.chat-msg.user { align-self: flex-end; background: linear-gradient(135deg, rgba(59, 130, 246, .30), rgba(34, 211, 238, .16)); border: 1px solid var(--border-strong); }
+.chat-msg.assistant { align-self: flex-start; background: rgba(10, 17, 30, .6); border: 1px solid var(--border); }
+.chat-msg .rich { margin-top: 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip-btn { background: rgba(148, 180, 230, .07); color: var(--text); border: 1px solid var(--border); border-radius: 999px; padding: 7px 12px; font-size: 12.5px; }
+.chip-btn:hover:not(:disabled) { background: rgba(59, 130, 246, .14); border-color: var(--border-strong); }
+.chip-btn:disabled { opacity: .5; cursor: not-allowed; }
+.chat-input-row { display: flex; gap: 10px; }
+.chat-input-row input { flex: 1; min-width: 0; background: rgba(7, 12, 22, .6); border: 1px solid var(--border); border-radius: 11px; padding: 11px 12px; color: var(--text); font: inherit; font-size: 14px; }
+.chat-input-row input:focus { border-color: var(--border-strong); box-shadow: 0 0 0 3px rgba(59, 130, 246, .18); outline: none; }

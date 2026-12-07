@@ -7,11 +7,12 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
+from .chat import handle_chat
 from .config import CORS_ORIGINS
 from .graph import build_graph
 from .llm import llm_mode
 
-app = FastAPI(title="PatchLoop AI", version="0.1.0")
+app = FastAPI(title="IssueToPR AI", version="0.1.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
@@ -32,6 +33,12 @@ class RunCreate(BaseModel):
 
 class HumanDecision(BaseModel):
     feedback: str = ""
+
+
+class ChatRequest(BaseModel):
+    message: str
+    run_id: str | None = None
+    history: list | None = None
 
 
 def _snapshot(run_id: str) -> dict:
@@ -99,6 +106,23 @@ def approve(run_id: str, payload: HumanDecision | None = None):
 @app.post("/runs/{run_id}/request-changes")
 def request_changes(run_id: str, payload: HumanDecision | None = None):
     return _resume(run_id, "changes_requested", payload.feedback if payload else "Please revise the patch.")
+
+
+@app.post("/chat")
+def chat(payload: ChatRequest):
+    return handle_chat(
+        payload.message,
+        payload.run_id,
+        payload.history,
+        runs,
+        approve_fn=lambda run_id, feedback="": _resume(run_id, "approved", feedback),
+        create_fn=lambda repo, title, body: create_run(
+            RunCreate(repo=repo, issue_title=title, issue_body=body)
+        ),
+        request_changes_fn=lambda run_id, feedback: _resume(
+            run_id, "changes_requested", feedback or "Please revise the patch."
+        ),
+    )
 
 
 @app.post("/webhooks/github")

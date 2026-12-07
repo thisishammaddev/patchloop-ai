@@ -343,7 +343,7 @@ def create_pr(state):
                 updated = apply_hunks(content, hunks)
                 client.put_file(write_owner, name, path, branch, updated, f"PatchLoop: fix {state.get('issue_title','issue')[:60]}", sha)
         body = (
-            "Created by PatchLoop AI after human approval.\n\n"
+            "Created by IssueToPR AI after human approval.\n\n"
             f"## Issue\n{state.get('issue_title','')}\n\n"
             f"## Summary\n{state.get('analysis','')}\n\n"
             f"## Tests\n{state.get('test_result','')}\n\n"

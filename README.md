@@ -1,4 +1,4 @@
-# PatchLoop AI
+# IssueToPR AI
 
 A multi-agent AI dev team that converts a GitHub bug issue into a tested, human-approved pull request, solving the hours developers waste on reproducing, debugging, and fixing bugs manually.
 

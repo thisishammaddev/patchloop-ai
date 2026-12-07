@@ -3,7 +3,7 @@ import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 
 export const metadata: Metadata = {
-  title: "PatchLoop AI — Multi-Agent Issue-to-PR Pipeline",
+  title: "IssueToPR AI — GitHub Issue to Tested Pull Request",
   description: "A multi-agent AI dev team that turns GitHub bug issues into tested, human-approved pull requests.",
 };
 
