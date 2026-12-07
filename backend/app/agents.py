@@ -325,7 +325,7 @@ def create_pr(state):
                     path = stem
             if fetched is None:
                 raise PatchError(f"File not found in repository: {path}")
-            client.put_file(write_owner, name, path, branch, updated, f"PatchLoop: fix {state.get('issue_title','issue')[:60]}", fetched[1])
+            client.put_file(write_owner, name, path, branch, updated, f"IssueToPR: fix {state.get('issue_title','issue')[:60]}", fetched[1])
         else:
             parsed = parse_patch(state.get("patch", ""))
             if not parsed:
@@ -341,7 +341,7 @@ def create_pr(state):
                     raise PatchError(f"File not found in repository: {path}")
                 content, sha = fetched
                 updated = apply_hunks(content, hunks)
-                client.put_file(write_owner, name, path, branch, updated, f"PatchLoop: fix {state.get('issue_title','issue')[:60]}", sha)
+                client.put_file(write_owner, name, path, branch, updated, f"IssueToPR: fix {state.get('issue_title','issue')[:60]}", sha)
         body = (
             "Created by IssueToPR AI after human approval.\n\n"
             f"## Issue\n{state.get('issue_title','')}\n\n"
@@ -349,7 +349,7 @@ def create_pr(state):
             f"## Tests\n{state.get('test_result','')}\n\n"
             f"## Review\n{state.get('review','')}"
         )
-        pr_url = client.create_pull_request(owner, name, f"PatchLoop: {state.get('issue_title','Fix issue')[:80]}", body, head, base)
+        pr_url = client.create_pull_request(owner, name, f"IssueToPR: {state.get('issue_title','Fix issue')[:80]}", body, head, base)
         note = f"Real pull request created: {pr_url}"
         if fork_repo:
             note = f"Real pull request created from fork {fork_repo}: {pr_url}"
