@@ -33,6 +33,28 @@ def planner(state):
     return {"plan": text, "status": "planned", "events": _event(state, "Planner", "Fix plan created.")}
 
 
+def _resolve_path(requested: str, allowed) -> str | None:
+    """Map a Developer-chosen path to a real inspected path.
+
+    The LLM often adds an extension to an extensionless file
+    (README.md -> README) or changes case. This deterministic fix
+    keeps the pipeline working instead of failing three attempts
+    and then the PR on a wrong filename.
+    """
+    allowed = set(allowed)
+    if requested in allowed:
+        return requested
+    lowered = {p.lower(): p for p in allowed}
+    if requested.lower() in lowered:
+        return lowered[requested.lower()]
+    stem = requested.rsplit(".", 1)[0]
+    if stem in allowed:
+        return stem
+    if stem.lower() in lowered:
+        return lowered[stem.lower()]
+    return None
+
+
 def _split_repo(repo: str) -> tuple[str, str] | None:
     text = (repo or "").strip()
     # Accept a full GitHub URL or SSH address as well as owner/repo.
@@ -129,13 +151,24 @@ def developer(state):
             f"Investigation: {state.get('investigation','')}\nHuman feedback: {feedback}\nPrevious test result: {state.get('test_result','')}{file_context}",
         )
         parsed_file = parse_full_file(text) if text else None
+        if parsed_file:
+            resolved = _resolve_path(parsed_file[0], allowed_paths)
+            if resolved and resolved != parsed_file[0]:
+                text = text.replace(f"FILE: {parsed_file[0]}", f"FILE: {resolved}", 1)
+                parsed_file = (resolved, parsed_file[1])
         if text and (not parsed_file or parsed_file[0] not in allowed_paths):
+            wrong = parsed_file[0] if parsed_file else "no file"
             retry = generate(
                 "Your previous output was not in the required format. Output exactly:\nFILE: <path>\n```\n<complete updated file content>\n```\n"
-                f"Choose ONE of: {allowed}. No explanation.",
+                f"You wrote FILE: {wrong}, but that file does not exist. Choose ONE of: {allowed}. Use that exact filename, do not add or change any extension. No explanation.",
                 f"Investigation: {state.get('investigation','')}{file_context}",
             )
             retry_file = parse_full_file(retry) if retry else None
+            if retry_file:
+                retry_resolved = _resolve_path(retry_file[0], allowed_paths)
+                if retry_resolved:
+                    retry = retry.replace(f"FILE: {retry_file[0]}", f"FILE: {retry_resolved}", 1)
+                    retry_file = (retry_resolved, retry_file[1])
             if retry_file and retry_file[0] in allowed_paths:
                 text = retry
     else:
@@ -165,12 +198,13 @@ def tester(state):
         full_file = parse_full_file(patch)
         if full_file:
             path, content = full_file
-            changed = path in repo_files and content.strip() != repo_files[path].strip()
+            resolved = _resolve_path(path, set(repo_files))
+            changed = resolved is not None and content.strip() != repo_files[resolved].strip()
             passed = changed
             result = (
-                f"Tests passed: updated {path} is ready and differs from the current file."
+                f"Tests passed: updated {resolved} is ready and differs from the current file."
                 if passed
-                else "Tests failed: the updated file is empty, unchanged, or targets an uninspected file."
+                else f"Tests failed: the updated file is empty, unchanged, or targets an uninspected file (got {path})."
             )
             return {"test_result": result, "test_passed": passed, "status": "tested", "events": _event(state, "Tester", result)}
         try:
@@ -283,6 +317,12 @@ def create_pr(state):
         if full_file:
             path, updated = full_file
             fetched = client.get_file(write_owner, name, path, branch)
+            if fetched is None and "." in path.rsplit("/", 1)[-1]:
+                # Deterministic fallback for the README.md -> README mistake.
+                stem = path.rsplit(".", 1)[0]
+                fetched = client.get_file(write_owner, name, stem, branch)
+                if fetched is not None:
+                    path = stem
             if fetched is None:
                 raise PatchError(f"File not found in repository: {path}")
             client.put_file(write_owner, name, path, branch, updated, f"PatchLoop: fix {state.get('issue_title','issue')[:60]}", fetched[1])
@@ -292,6 +332,11 @@ def create_pr(state):
                 raise PatchError("No valid patch found in the Developer output.")
             for path, hunks in parsed.items():
                 fetched = client.get_file(write_owner, name, path, branch)
+                if fetched is None and "." in path.rsplit("/", 1)[-1]:
+                    stem = path.rsplit(".", 1)[0]
+                    fetched = client.get_file(write_owner, name, stem, branch)
+                    if fetched is not None:
+                        path = stem
                 if fetched is None:
                     raise PatchError(f"File not found in repository: {path}")
                 content, sha = fetched

@@ -96,6 +96,31 @@ def test_create_pr_real_flow_with_fake_github(monkeypatch):
     assert "status: 401" in calls["put"][1]
 
 
+def test_resolve_path_readme_extension():
+    """README.md must resolve to the real extensionless README file."""
+    allowed = {"README", "src/auth.js"}
+    assert agents._resolve_path("README.md", allowed) == "README"
+    assert agents._resolve_path("readme.md", allowed) == "README"
+    assert agents._resolve_path("README", allowed) == "README"
+    assert agents._resolve_path("src/Auth.js", allowed) == "src/auth.js"
+    assert agents._resolve_path("src/auth.py", allowed) is None
+    assert agents._resolve_path("other.txt", allowed) is None
+
+
+def test_developer_normalizes_readme_filename(monkeypatch):
+    """When the LLM writes FILE: README.md for inspected file README,
+    the Developer must correct the filename deterministically."""
+    monkeypatch.setattr(agents, "generate", lambda *a, **k: "FILE: README.md\n```\nNew README content\n```")
+    state = {
+        "repo": "octocat/Hello-World",
+        "issue_title": "README does not explain",
+        "investigation": "add a description",
+        "repo_files": [{"path": "README", "content": "Hello World!"}],
+    }
+    out = agents.developer(state)
+    assert out["patch"].startswith("FILE: README\n")
+
+
 def test_fetch_repo_files_includes_readme(monkeypatch):
     """The Investigator must inspect README files too, so the Developer
     targets the real filename (e.g. README, not an invented README.md)."""
