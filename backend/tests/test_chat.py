@@ -176,6 +176,29 @@ def test_mock_mode_fallback_no_actions(monkeypatch):
     assert result["action_result"]["status"] == "unavailable"
 
 
+def test_placeholder_reply_is_replaced_with_action_result(monkeypatch):
+    """The model sometimes answers an action with a '...' reply. The user
+    must see a real sentence describing what happened instead."""
+    chat.chat_history.clear()
+    runs = {"abc123def456": _run()}
+    monkeypatch.setattr(chat, "generate", lambda system, user: json.dumps({
+        "reply": "...",
+        "action": {"type": "approve_run", "run_id": "abc123def456"},
+    }))
+    result = chat.handle_chat(
+        "Please approve this run",
+        "abc123def456",
+        None,
+        runs,
+        approve_fn=lambda rid, feedback="": {**runs[rid], "status": "ready_for_merge", "pr_url": "https://github.com/x/y/pull/1"},
+        create_fn=lambda repo, title, body: (_ for _ in ()).throw(AssertionError("create must not run")),
+        request_changes_fn=lambda rid, feedback="": (_ for _ in ()).throw(AssertionError("request-changes must not run")),
+    )
+    assert result["reply"] != "..."
+    assert "Approved run abc123def456" in result["reply"]
+    assert "https://github.com/x/y/pull/1" in result["reply"]
+
+
 def test_plain_text_reply_when_json_parse_fails(monkeypatch):
     chat.chat_history.clear()
     monkeypatch.setattr(chat, "generate", lambda system, user: "Hello, here is the answer in plain text.")

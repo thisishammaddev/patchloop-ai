@@ -301,6 +301,18 @@ def handle_chat(message, run_id, history, runs, approve_fn, create_fn, request_c
         else:
             action = None
 
+    # The model sometimes answers an action request with a placeholder
+    # reply like "...". Replace it with a real sentence from the result.
+    if not reply.strip() or reply.strip() in ("...", "..", "…") or len(reply.strip()) < 3:
+        if action_result and action_result.get("message"):
+            reply = action_result["message"]
+            if action_result.get("pr_url"):
+                reply += f" Pull request: {action_result['pr_url']}"
+        elif action:
+            reply = "Done."
+        else:
+            reply = "I could not write a full answer. Please try again."
+
     stored.append({"role": "user", "content": message})
     stored.append({"role": "assistant", "content": reply})
     del stored[:-MAX_HISTORY]
