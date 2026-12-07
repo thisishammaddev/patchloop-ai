@@ -12,6 +12,7 @@ export type Run = {
   plan?: string;
   investigation?: string;
   patch?: string;
+  repo_files?: { path: string; content: string }[];
   test_result?: string;
   test_passed?: boolean;
   review?: string;

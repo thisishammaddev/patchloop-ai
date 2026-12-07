@@ -6,7 +6,24 @@ import { API_URL, createRun, decide, getHealth, listRuns, sendChat, type ChatMes
 type DiffLine = { kind: "add" | "del" | "ctx" | "meta"; text: string };
 type View = "orchestration" | "agents" | "runs" | "tasks" | "files" | "settings";
 
-function parseDiff(patch?: string): { file: string; adds: number; dels: number; lines: DiffLine[] } {
+function parseDiff(patch?: string, repoFiles?: { path: string; content: string }[]): { file: string; adds: number; dels: number; lines: DiffLine[] } {
+  // Full-file patches (FILE: <path> + fenced complete content) carry no
+  // +/- lines, so compare against the original file the Investigator
+  // fetched and compute a real line diff. Otherwise the Files view and
+  // the diff panel wrongly show +0 / -0 for a fix that changed the file.
+  const full = parseFullFilePatch(patch);
+  if (full) {
+    const original = (repoFiles || []).find((f) => f.path === full.file);
+    const lines = original && original.content.length < 6000
+      ? lineDiff(original.content, full.content)
+      : full.content.split("\n").map((text) => ({ kind: "add" as const, text: `+${text}` }));
+    return {
+      file: full.file,
+      adds: lines.filter((l) => l.kind === "add").length,
+      dels: lines.filter((l) => l.kind === "del").length,
+      lines,
+    };
+  }
   const raw = (patch || "").split("\n");
   let file = "patch.diff";
   let adds = 0;
@@ -20,6 +37,39 @@ function parseDiff(patch?: string): { file: string; adds: number; dels: number; 
     else if (line.trim()) lines.push({ kind: "ctx", text: line });
   }
   return { file, adds, dels, lines };
+}
+
+function parseFullFilePatch(patch?: string): { file: string; content: string } | null {
+  const raw = patch || "";
+  const header = raw.match(/^FILE:\s*(.+)$/m);
+  const fenced = raw.match(/```(?:[a-z]*)?\n([\s\S]*?)```/);
+  if (!header || !fenced) return null;
+  return { file: header[1].trim(), content: fenced[1] };
+}
+
+function lineDiff(oldText: string, newText: string): DiffLine[] {
+  const a = oldText.split("\n");
+  const b = newText.split("\n");
+  if (a.length * b.length > 400000) {
+    return b.map((text) => ({ kind: "add" as const, text: `+${text}` }));
+  }
+  const dp: number[][] = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const lines: DiffLine[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { lines.push({ kind: "ctx", text: a[i] }); i++; j++; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) { lines.push({ kind: "del", text: `-${a[i]}` }); i++; }
+    else { lines.push({ kind: "add", text: `+${b[j]}` }); j++; }
+  }
+  while (i < a.length) { lines.push({ kind: "del", text: `-${a[i]}` }); i++; }
+  while (j < b.length) { lines.push({ kind: "add", text: `+${b[j]}` }); j++; }
+  return lines;
 }
 
 function stageClass(done: boolean, active: boolean): string {
@@ -98,7 +148,15 @@ export default function Home() {
   const [chatOpen, setChatOpen] = useState(false);
 
   useEffect(() => {
-    listRuns().then(setRuns).catch(() => undefined);
+    listRuns().then((all) => {
+      setRuns(all);
+      // Open the latest run on first load instead of showing empty
+      // states while runs already exist.
+      if (all.length) {
+        setRun(all[all.length - 1]);
+        setShowForm(false);
+      }
+    }).catch(() => undefined);
   }, []);
 
   useEffect(() => {
@@ -107,11 +165,12 @@ export default function Home() {
     }
   }, [view, health]);
 
-  const diff = useMemo(() => parseDiff(run?.patch), [run]);
+  const diff = useMemo(() => parseDiff(run?.patch, run?.repo_files), [run]);
   const visibleRuns = runs.filter((r) => (r.issue_title || "").toLowerCase().includes(query.toLowerCase()));
   const actionNeeded = visibleRuns.filter((r) => r.status === "awaiting_human_review");
   const done = visibleRuns.filter((r) => r.status === "ready_for_merge");
-  const others = visibleRuns.filter((r) => r.status !== "awaiting_human_review" && r.status !== "ready_for_merge");
+  const failed = visibleRuns.filter((r) => r.status === "pr_failed");
+  const others = visibleRuns.filter((r) => r.status !== "awaiting_human_review" && r.status !== "ready_for_merge" && r.status !== "pr_failed");
 
   async function refreshRuns(next?: Run) {
     try {
@@ -363,6 +422,7 @@ export default function Home() {
     const groups = [
       { label: "Action Needed", items: actionNeeded, empty: "No runs waiting for review." },
       { label: "Running", items: others, empty: "Nothing running." },
+      { label: "Failed", items: failed, empty: "No failed runs." },
       { label: "Done", items: done, empty: "No completed runs yet." },
     ];
     return (
@@ -431,8 +491,8 @@ export default function Home() {
         </section>
         <section className="card">
           <h2>Safety</h2>
-          <div className="setting-row"><span>Pull request creation</span><b>Dry-run only</b></div>
-          <p className="muted">Real PR creation stays off until it is explicitly enabled on the backend. Human approval is always required before merge.</p>
+          <div className="setting-row"><span>Pull request creation</span><b>Enabled</b></div>
+          <p className="muted">A real pull request is created only after you approve a run. Human approval is always required before merge.</p>
           <div className="setting-row"><span>Human approval</span><b>Always required</b></div>
         </section>
         <section className="card">
@@ -477,7 +537,7 @@ export default function Home() {
         <div className="logo">IssueToPR <span>AI</span></div>
         <div className="repo-crumb">GitHub Issue → Tested PR</div>
         <span className="live">Live</span>
-        <button className="btn ghost hide-sm" disabled title="PR creation stays dry-run until explicitly enabled">Apply Changes Locally</button>
+        <button className="btn ghost hide-sm" disabled title="Changes go live as a pull request after you approve a run">Apply Changes Locally</button>
         <a href="#human-review" onClick={() => go("orchestration")}><button className="btn">Review</button></a>
       </header>
 
@@ -495,6 +555,8 @@ export default function Home() {
           {actionNeeded.length ? actionNeeded.map(taskButton) : <p className="muted">No runs waiting for review.</p>}
           <div className="group-label">Running</div>
           {loading ? <p className="muted">Agents working…</p> : others.length ? others.map(taskButton) : <p className="muted">Nothing running.</p>}
+          <div className="group-label">Failed</div>
+          {failed.length ? failed.map(taskButton) : <p className="muted">No failed runs.</p>}
           <div className="group-label">Done</div>
           {done.length ? done.map(taskButton) : <p className="muted">No completed runs yet.</p>}
         </aside>
