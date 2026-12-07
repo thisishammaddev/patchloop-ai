@@ -230,25 +230,41 @@ def create_pr(state):
         client = GitHubClient(GITHUB_TOKEN)
         base = client.get_default_branch(owner, name)
         base_sha = client.get_branch_sha(owner, name, base)
-        client.create_branch(owner, name, branch, base_sha)
+        # Fork flow: when the token owner cannot write to the target repo
+        # (someone else's public repo), fork it first, commit the fix to
+        # the fork, and open a cross-repo PR back to the original repo.
+        try:
+            token_user = client.get_authenticated_user()
+        except GitHubError:
+            token_user = owner  # fall back to same-repo; GitHub reports the real error
+        fork_repo = ""
+        if token_user and token_user.lower() != owner.lower():
+            fork = client.create_fork(owner, name)
+            fork_owner = (fork.get("owner") or {}).get("login") or token_user
+            fork_repo = f"{fork_owner}/{name}"
+            client.wait_for_repo(fork_owner, name)
+            write_owner, head = fork_owner, f"{fork_owner}:{branch}"
+        else:
+            write_owner, head = owner, branch
+        client.create_branch(write_owner, name, branch, base_sha)
         full_file = parse_full_file(state.get("patch", ""))
         if full_file:
             path, updated = full_file
-            fetched = client.get_file(owner, name, path, branch)
+            fetched = client.get_file(write_owner, name, path, branch)
             if fetched is None:
                 raise PatchError(f"File not found in repository: {path}")
-            client.put_file(owner, name, path, branch, updated, f"PatchLoop: fix {state.get('issue_title','issue')[:60]}", fetched[1])
+            client.put_file(write_owner, name, path, branch, updated, f"PatchLoop: fix {state.get('issue_title','issue')[:60]}", fetched[1])
         else:
             parsed = parse_patch(state.get("patch", ""))
             if not parsed:
                 raise PatchError("No valid patch found in the Developer output.")
             for path, hunks in parsed.items():
-                fetched = client.get_file(owner, name, path, branch)
+                fetched = client.get_file(write_owner, name, path, branch)
                 if fetched is None:
                     raise PatchError(f"File not found in repository: {path}")
                 content, sha = fetched
                 updated = apply_hunks(content, hunks)
-                client.put_file(owner, name, path, branch, updated, f"PatchLoop: fix {state.get('issue_title','issue')[:60]}", sha)
+                client.put_file(write_owner, name, path, branch, updated, f"PatchLoop: fix {state.get('issue_title','issue')[:60]}", sha)
         body = (
             "Created by PatchLoop AI after human approval.\n\n"
             f"## Issue\n{state.get('issue_title','')}\n\n"
@@ -256,11 +272,15 @@ def create_pr(state):
             f"## Tests\n{state.get('test_result','')}\n\n"
             f"## Review\n{state.get('review','')}"
         )
-        pr_url = client.create_pull_request(owner, name, f"PatchLoop: {state.get('issue_title','Fix issue')[:80]}", body, branch, base)
+        pr_url = client.create_pull_request(owner, name, f"PatchLoop: {state.get('issue_title','Fix issue')[:80]}", body, head, base)
+        note = f"Real pull request created: {pr_url}"
+        if fork_repo:
+            note = f"Real pull request created from fork {fork_repo}: {pr_url}"
         return {
             "pr_url": pr_url,
+            "fork_repo": fork_repo,
             "status": "ready_for_merge",
-            "events": _event(state, "Pull Request", f"Real pull request created: {pr_url}"),
+            "events": _event(state, "Pull Request", note),
         }
     except (GitHubError, PatchError) as exc:
         return {

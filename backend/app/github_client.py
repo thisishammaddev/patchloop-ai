@@ -43,6 +43,29 @@ class GitHubClient:
             return {}
         return response.json()
 
+    def get_authenticated_user(self) -> str:
+        """Return the login of the account the token belongs to."""
+        data = self._request("GET", "/user")
+        return data.get("login", "")
+
+    def create_fork(self, owner: str, repo: str) -> dict:
+        """Fork a repository into the token owner's account. Returns the fork data."""
+        return self._request("POST", f"/repos/{owner}/{repo}/forks", {})
+
+    def wait_for_repo(self, owner: str, repo: str, attempts: int = 12, delay: float = 5.0) -> None:
+        """Wait until a repository (e.g. a just-created fork) exists. Raises after the timeout."""
+        import time
+
+        for _ in range(attempts):
+            try:
+                self._request("GET", f"/repos/{owner}/{repo}")
+                return
+            except GitHubError as exc:
+                if "404" not in str(exc):
+                    raise
+                time.sleep(delay)
+        raise GitHubError("Fork was not ready in time; please try again.")
+
     def get_default_branch(self, owner: str, repo: str) -> str:
         data = self._request("GET", f"/repos/{owner}/{repo}")
         return data.get("default_branch") or "main"

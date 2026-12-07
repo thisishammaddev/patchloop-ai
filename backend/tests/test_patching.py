@@ -45,6 +45,16 @@ def test_create_pr_real_flow_with_fake_github(monkeypatch):
         def __init__(self, token):
             calls["token"] = token
 
+        def get_authenticated_user(self):
+            return "owner"
+
+        def create_fork(self, owner, repo):
+            calls["fork"] = (owner, repo)
+            return {"owner": {"login": "owner"}, "full_name": f"owner/{repo}"}
+
+        def wait_for_repo(self, owner, repo):
+            calls["waited_for"] = (owner, repo)
+
         def get_default_branch(self, owner, repo):
             return "main"
 
@@ -84,6 +94,70 @@ def test_create_pr_real_flow_with_fake_github(monkeypatch):
     assert result["pr_url"] == "https://github.com/owner/repo/pull/1"
     assert calls["branch"] == "patchloop/run1"
     assert "status: 401" in calls["put"][1]
+
+
+def test_create_pr_forks_when_token_owner_differs(monkeypatch):
+    """For someone else's public repo, PatchLoop forks, commits to the fork,
+    and opens a cross-repo PR back to the original repo."""
+    calls = {}
+
+    class ForkFakeClient:
+        def __init__(self, token):
+            pass
+
+        def get_authenticated_user(self):
+            return "helper"
+
+        def create_fork(self, owner, repo):
+            calls["fork"] = (owner, repo)
+            return {"owner": {"login": "helper"}, "full_name": f"helper/{repo}"}
+
+        def wait_for_repo(self, owner, repo):
+            calls["waited_for"] = (owner, repo)
+
+        def get_default_branch(self, owner, repo):
+            return "main"
+
+        def get_branch_sha(self, owner, repo, branch):
+            return "abc123"
+
+        def create_branch(self, owner, repo, branch, sha):
+            calls["branch"] = (owner, repo, branch)
+
+        def get_file(self, owner, repo, path, ref):
+            return AUTH_JS, "blob-sha"
+
+        def put_file(self, owner, repo, path, branch, content, message, sha=""):
+            calls["put"] = (owner, path, content)
+
+        def create_pull_request(self, owner, repo, title, body, head, base):
+            calls["pr"] = (owner, repo, head, base)
+            return "https://github.com/upstream-owner/repo/pull/7"
+
+    monkeypatch.setattr(agents, "ALLOW_PR_CREATION", True)
+    monkeypatch.setattr(agents, "GITHUB_TOKEN", "test-token")
+    monkeypatch.setattr(agents, "GitHubClient", ForkFakeClient)
+
+    result = agents.create_pr(
+        {
+            "repo": "upstream-owner/repo",
+            "run_id": "run2",
+            "issue_title": "Login returns 500",
+            "patch": PATCH_TEXT,
+            "analysis": "Bug summary",
+            "test_result": "Tests passed",
+            "review": "Review passed",
+            "events": [],
+        }
+    )
+    assert result["status"] == "ready_for_merge"
+    assert result["pr_url"] == "https://github.com/upstream-owner/repo/pull/7"
+    assert result["fork_repo"] == "helper/repo"
+    assert calls["fork"] == ("upstream-owner", "repo")
+    assert calls["waited_for"] == ("helper", "repo")
+    assert calls["branch"] == ("helper", "repo", "patchloop/run2")
+    assert calls["put"][0] == "helper"  # fix committed to the fork, not upstream
+    assert calls["pr"] == ("upstream-owner", "repo", "helper:patchloop/run2", "main")
 
 
 def test_create_pr_stays_dry_run_when_disabled(monkeypatch):
