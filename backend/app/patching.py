@@ -56,9 +56,15 @@ def parse_patch(text: str) -> dict[str, list[dict]]:
             current_hunk = None
         elif line.startswith("@@"):
             match = re.match(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line)
-            if current_file is None or not match:
+            if current_file is None:
                 continue
-            current_hunk = {"old_start": int(match.group(1)), "lines": []}
+            if match:
+                old_start = int(match.group(1))
+            elif line.strip() == "@@":
+                old_start = 1  # tolerate a bare @@ hunk header from the model
+            else:
+                continue
+            current_hunk = {"old_start": old_start, "lines": []}
             files[current_file].append(current_hunk)
         elif current_hunk is not None and line[:1] in (" ", "+", "-"):
             current_hunk["lines"].append(line)

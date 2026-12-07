@@ -96,6 +96,36 @@ def test_create_pr_real_flow_with_fake_github(monkeypatch):
     assert "status: 401" in calls["put"][1]
 
 
+def test_tester_accepts_generic_diff_without_repo_files(monkeypatch):
+    """The Tester must not assume every issue is the login bug: a valid
+    README diff passes even with no inspected repo files."""
+    readme = "# Hello-World\n"
+    patch = (
+        "### Patch Summary\nAdds a description.\n\n"
+        "```diff\n--- README.md\n+++ README.md\n@@ -1,0 +1,2 @@\n+# Repository Purpose\n+This repository serves as a demo.\n```\n"
+    )
+
+    class FakeClient:
+        def __init__(self, token):
+            pass
+
+        def get_default_branch(self, owner, repo):
+            return "main"
+
+        def get_file(self, owner, repo, path, ref):
+            return readme, "blob-sha"
+
+    monkeypatch.setattr(agents, "GITHUB_TOKEN", "test-token")
+    monkeypatch.setattr(agents, "GitHubClient", FakeClient)
+    result = agents.tester({"repo": "octocat/Hello-World", "patch": patch, "repo_files": [], "events": []})
+    assert result["test_passed"] is True
+
+
+def test_tester_rejects_empty_patch_without_repo_files():
+    result = agents.tester({"repo": "octocat/Hello-World", "patch": "no diff here", "repo_files": [], "events": []})
+    assert result["test_passed"] is False
+
+
 def test_create_pr_forks_when_token_owner_differs(monkeypatch):
     """For someone else's public repo, PatchLoop forks, commits to the fork,
     and opens a cross-repo PR back to the original repo."""

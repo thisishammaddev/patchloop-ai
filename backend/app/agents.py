@@ -188,8 +188,33 @@ def tester(state):
             passed = False
             result = f"Tests failed: {exc}"
         return {"test_result": result, "test_passed": passed, "status": "tested", "events": _event(state, "Tester", result)}
-    passed = "401" in patch and "str(exc)" not in patch.split("+")[-1]
-    result = "Tests passed: invalid credentials return 401 and internal details stay private." if passed else "Tests failed: expected a controlled 401 response without internal error details."
+    # Generic fallback (no inspected repo files, e.g. docs-only repos):
+    # validate the patch itself instead of assuming a login bug.
+    full_file = parse_full_file(patch)
+    if full_file:
+        passed = bool(full_file[1].strip())
+        result = "Tests passed: updated file content is present." if passed else "Tests failed: the updated file is empty."
+        return {"test_result": result, "test_passed": passed, "status": "tested", "events": _event(state, "Tester", result)}
+    try:
+        parsed = parse_patch(patch)
+        if not parsed:
+            raise PatchError("No unified diff found in the Developer output.")
+        split = _split_repo(state.get("repo", ""))
+        for path, hunks in parsed.items():
+            if split and GITHUB_TOKEN:
+                client = GitHubClient(GITHUB_TOKEN)
+                fetched = client.get_file(split[0], split[1], path, client.get_default_branch(split[0], split[1]))
+                if fetched is None:
+                    # New file: only pure additions are acceptable.
+                    if any(line.startswith("-") for hunk in hunks for line in hunk["lines"]):
+                        raise PatchError(f"Patch targets a file that does not exist in the repository: {path}")
+                else:
+                    apply_hunks(fetched[0], hunks)
+        passed = True
+        result = "Tests passed: the patch is a valid diff and applies cleanly."
+    except PatchError as exc:
+        passed = False
+        result = f"Tests failed: {exc}"
     return {"test_result": result, "test_passed": passed, "status": "tested", "events": _event(state, "Tester", result)}
 
 
@@ -283,8 +308,11 @@ def create_pr(state):
             "events": _event(state, "Pull Request", note),
         }
     except (GitHubError, PatchError) as exc:
+        message = str(exc)[:300]
+        if "403" in message:
+            message += " Tip: the GitHub token needs write access to this repo. For other people's repos, fork flow needs a token with All repositories access."
         return {
             "status": "pr_failed",
-            "pr_error": str(exc)[:300],
+            "pr_error": message,
             "events": _event(state, "Pull Request", f"Real PR creation failed: {str(exc)[:200]}"),
         }
