@@ -34,7 +34,12 @@ def planner(state):
 
 
 def _split_repo(repo: str) -> tuple[str, str] | None:
-    match = re.match(r"^([\w.-]+)/([\w.-]+)$", (repo or "").strip())
+    text = (repo or "").strip()
+    # Accept a full GitHub URL or SSH address as well as owner/repo.
+    text = re.sub(r"^https?://(www\.)?github\.com/", "", text)
+    text = re.sub(r"^git@github\.com:", "", text)
+    text = text.removesuffix(".git").rstrip("/")
+    match = re.match(r"^([\w.-]+)/([\w.-]+)$", text)
     return (match.group(1), match.group(2)) if match else None
 
 
