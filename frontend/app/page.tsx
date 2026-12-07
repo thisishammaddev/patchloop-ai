@@ -78,9 +78,9 @@ const NAV: { id: View; label: string; icon: string }[] = [
 ];
 
 export default function Home() {
-  const [repo, setRepo] = useState("thisishammaddev/patchloop-ai");
-  const [title, setTitle] = useState("Login API returns 500 when password is incorrect");
-  const [body, setBody] = useState("Expected HTTP 401 with a generic error message and no internal server details.");
+  const [repo, setRepo] = useState("");
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
   const [feedback, setFeedback] = useState("");
   const [run, setRun] = useState<Run | null>(null);
   const [runs, setRuns] = useState<Run[]>([]);
@@ -214,9 +214,9 @@ export default function Home() {
         <section className="card">
           <h1>New issue run</h1>
           <p className="muted">A multi-agent AI dev team turns a GitHub bug issue into a tested, human-approved pull request.</p>
-          <label className="field">Repository<input value={repo} onChange={(e) => setRepo(e.target.value)} /></label>
-          <label className="field">Issue title<input value={title} onChange={(e) => setTitle(e.target.value)} /></label>
-          <label className="field">Issue body<textarea rows={4} value={body} onChange={(e) => setBody(e.target.value)} /></label>
+          <label className="field">Repository<input autoComplete="off" placeholder="owner/repo, e.g. thisishammaddev/patchloop-test-app" value={repo} onChange={(e) => setRepo(e.target.value)} /></label>
+          <label className="field">Issue title<input autoComplete="off" placeholder="Short bug title" value={title} onChange={(e) => setTitle(e.target.value)} /></label>
+          <label className="field">Issue body<textarea autoComplete="off" placeholder="What happens now, and what should happen instead" rows={4} value={body} onChange={(e) => setBody(e.target.value)} /></label>
           <button className="btn" onClick={start} disabled={loading}>{loading ? "Running…" : "Start agents"}</button>
           {error && <p className="error">{error}</p>}
         </section>
@@ -272,7 +272,7 @@ export default function Home() {
 
         {run.status === "awaiting_human_review" && (
           <section className="followup" id="human-review">
-            <textarea placeholder="Follow-up on this task… add feedback for the agents" value={feedback} onChange={(e) => setFeedback(e.target.value)} />
+            <textarea autoComplete="off" placeholder="Follow-up on this task… add feedback for the agents" value={feedback} onChange={(e) => setFeedback(e.target.value)} />
             <div className="row">
               <button className="btn green" onClick={() => act("approve")} disabled={loading}>Approve</button>
               <button className="btn ghost" onClick={() => act("request-changes")} disabled={loading}>Request changes</button>
@@ -408,7 +408,7 @@ export default function Home() {
         </section>
         <section className="card">
           <h2>Defaults</h2>
-          <label className="field">Default repository<input value={repo} onChange={(e) => setRepo(e.target.value)} /></label>
+          <label className="field">Default repository<input autoComplete="off" placeholder="owner/repo" value={repo} onChange={(e) => setRepo(e.target.value)} /></label>
           <p className="muted">Used when you start a new run from Orchestration.</p>
         </section>
       </>
@@ -434,7 +434,7 @@ export default function Home() {
               {item.icon} {item.label}
             </button>
           ))}
-          <input className="search" placeholder="Search tasks" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input className="search" autoComplete="off" placeholder="Search tasks" value={query} onChange={(e) => setQuery(e.target.value)} />
           <button className="btn" onClick={() => { setShowForm(true); go("orchestration"); }}>+ New Task</button>
           <div className="group-label">Action Needed</div>
           {actionNeeded.length ? actionNeeded.map(taskButton) : <p className="muted">No runs waiting for review.</p>}
