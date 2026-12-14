@@ -127,6 +127,21 @@ class _BearerAuthApp:
             # falls through the REST routes is a plain 404.
             await JSONResponse({"detail": "Not Found"}, status_code=404)(scope, receive, send)
             return
+        if scope.get("type") == "http" and scope.get("method") == "GET":
+            # Browsers land here; MCP itself is POST-only. Explain instead of
+            # a bare 401. Tool names are already public via /health.
+            await JSONResponse(
+                {
+                    "service": "issuetopr-mcp",
+                    "transport": "streamable-http",
+                    "message": (
+                        "This is an MCP endpoint, not a web page. MCP clients connect "
+                        "with POST and an 'Authorization: Bearer <MCP_API_KEY>' header."
+                    ),
+                    "tools": TOOL_NAMES,
+                }
+            )(scope, receive, send)
+            return
         if scope.get("type") == "http":
             key = os.getenv("MCP_API_KEY", "").strip()
             if not key:
