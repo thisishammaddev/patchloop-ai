@@ -1,18 +1,26 @@
+import contextlib
 import hashlib
 import hmac
 import os
-import uuid
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
+from . import mcp_server, runs_service
 from .chat import handle_chat
 from .config import CORS_ORIGINS
-from .graph import build_graph
 from .llm import llm_mode
 
-app = FastAPI(title="IssueToPR AI", version="0.1.0")
+
+@contextlib.asynccontextmanager
+async def lifespan(app: FastAPI):
+    # The MCP streamable-HTTP session manager must run for the app's lifetime.
+    async with mcp_server.mcp.session_manager.run():
+        yield
+
+
+app = FastAPI(title="IssueToPR AI", version="0.1.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
@@ -21,8 +29,12 @@ app.add_middleware(
     allow_headers=["Content-Type"],
 )
 
-graph = build_graph()
-runs: dict[str, dict] = {}
+# MCP (Model Context Protocol) endpoint for agent clients; bearer-protected,
+# and only enabled when MCP_API_KEY is set in the environment.
+app.mount("/mcp", mcp_server.http_app())
+
+graph = runs_service.graph
+runs = runs_service.runs
 
 
 class RunCreate(BaseModel):
@@ -41,61 +53,43 @@ class ChatRequest(BaseModel):
     history: list | None = None
 
 
-def _snapshot(run_id: str) -> dict:
-    config = {"configurable": {"thread_id": run_id}}
-    state = graph.get_state(config)
-    values = dict(state.values)
-    values["run_id"] = run_id
-    values["next"] = list(state.next)
-    if "human_review" in state.next:
-        values["status"] = "awaiting_human_review"
-    runs[run_id] = values
-    return values
-
-
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": "patchloop-api", "llm_mode": llm_mode()}
+    return {
+        "status": "ok",
+        "service": "patchloop-api",
+        "llm_mode": llm_mode(),
+        "mcp": {
+            "endpoint": "/mcp",
+            "http_enabled": mcp_server.http_enabled(),
+            "tools": mcp_server.TOOL_NAMES,
+        },
+    }
 
 
 @app.post("/runs")
 def create_run(payload: RunCreate):
-    run_id = uuid.uuid4().hex[:12]
-    config = {"configurable": {"thread_id": run_id}}
-    graph.invoke(
-        {
-            "run_id": run_id,
-            "repo": payload.repo,
-            "issue_title": payload.issue_title,
-            "issue_body": payload.issue_body,
-            "attempts": 0,
-            "human_decision": "pending",
-            "events": [],
-        },
-        config,
-    )
-    return _snapshot(run_id)
+    return runs_service.create_run(payload.repo, payload.issue_title, payload.issue_body)
 
 
 @app.get("/runs")
 def list_runs():
-    return {"runs": list(runs.values())}
+    return {"runs": runs_service.list_runs()}
 
 
 @app.get("/runs/{run_id}")
 def get_run(run_id: str):
-    if run_id not in runs:
+    try:
+        return runs_service.get_run(run_id)
+    except runs_service.RunNotFound:
         raise HTTPException(status_code=404, detail="Run not found")
-    return _snapshot(run_id)
 
 
 def _resume(run_id: str, decision: str, feedback: str):
-    if run_id not in runs:
+    try:
+        return runs_service.resume_run(run_id, decision, feedback)
+    except runs_service.RunNotFound:
         raise HTTPException(status_code=404, detail="Run not found")
-    config = {"configurable": {"thread_id": run_id}}
-    graph.update_state(config, {"human_decision": decision, "human_feedback": feedback})
-    graph.invoke(None, config)
-    return _snapshot(run_id)
 
 
 @app.post("/runs/{run_id}/approve")
@@ -116,9 +110,7 @@ def chat(payload: ChatRequest):
         payload.history,
         runs,
         approve_fn=lambda run_id, feedback="": _resume(run_id, "approved", feedback),
-        create_fn=lambda repo, title, body: create_run(
-            RunCreate(repo=repo, issue_title=title, issue_body=body)
-        ),
+        create_fn=lambda repo, title, body: runs_service.create_run(repo, title, body),
         request_changes_fn=lambda run_id, feedback: _resume(
             run_id, "changes_requested", feedback or "Please revise the patch."
         ),
@@ -138,4 +130,4 @@ async def github_webhook(request: Request, x_hub_signature_256: str | None = Hea
     if payload.get("action") not in {"opened", "reopened"} or not issue:
         return {"status": "ignored"}
     repo = (payload.get("repository") or {}).get("full_name", "owner/repo")
-    return create_run(RunCreate(repo=repo, issue_title=issue.get("title", "Untitled issue"), issue_body=issue.get("body") or ""))
+    return runs_service.create_run(repo, issue.get("title", "Untitled issue"), issue.get("body") or "")

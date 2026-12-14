@@ -57,3 +57,35 @@ npm run dev
 - `POST /runs/{run_id}/approve` — human approves, draft PR is prepared
 - `POST /runs/{run_id}/request-changes` — human sends work back to the Developer Agent
 - `POST /webhooks/github` — GitHub issue webhook receiver
+- `POST /chat` — context-aware Assistant chatbot (can approve / request changes / start runs)
+
+## MCP server
+
+IssueToPR AI is also an [MCP](https://modelcontextprotocol.io) server, so any
+MCP client (Claude Desktop, Cursor, VS Code, another agent) can drive the same
+fix pipeline as the dashboard. Tools:
+
+- `start_run(repo, issue_title, issue_body)` — agents analyze, fix, test, review, then pause for human approval
+- `get_run(run_id)` / `list_runs()` — status, test/review verdicts, patch preview, PR link
+- `approve_run(run_id, feedback)` — the human approval step; only then is a PR created
+- `request_changes(run_id, feedback)` — send the fix back to the Developer agent
+- `health()` — service and LLM mode
+
+Local (stdio), e.g. Claude Desktop `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "issuetopr": {
+      "command": "python",
+      "args": ["-m", "app.mcp_server"],
+      "cwd": "/path/to/patchloop-ai/backend"
+    }
+  }
+}
+```
+
+Remote (streamable HTTP): the deployed backend serves MCP at `POST /mcp`.
+It is bearer-token protected and only enabled when `MCP_API_KEY` is set in the
+server environment; clients send `Authorization: Bearer <MCP_API_KEY>`.
+The key lives only in platform environment settings — never in code or chat.
