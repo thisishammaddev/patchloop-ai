@@ -29,10 +29,6 @@ app.add_middleware(
     allow_headers=["Content-Type"],
 )
 
-# MCP (Model Context Protocol) endpoint for agent clients; bearer-protected,
-# and only enabled when MCP_API_KEY is set in the environment.
-app.mount("/mcp", mcp_server.http_app())
-
 graph = runs_service.graph
 runs = runs_service.runs
 
@@ -131,3 +127,10 @@ async def github_webhook(request: Request, x_hub_signature_256: str | None = Hea
         return {"status": "ignored"}
     repo = (payload.get("repository") or {}).get("full_name", "owner/repo")
     return runs_service.create_run(repo, issue.get("title", "Untitled issue"), issue.get("body") or "")
+
+
+# MCP (Model Context Protocol) endpoint for agent clients; bearer-protected,
+# and only enabled when MCP_API_KEY is set in the environment. Mounted last,
+# at the root, so POST /mcp matches directly (no trailing-slash redirect)
+# and every REST route above takes precedence.
+app.mount("/", mcp_server.http_app())

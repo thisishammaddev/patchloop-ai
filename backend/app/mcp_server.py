@@ -35,7 +35,7 @@ mcp = FastMCP(
         "by itself; approval creates the pull request for a human to merge."
     ),
     stateless_http=True,
-    streamable_http_path="/",
+    streamable_http_path="/mcp",
     # Remote endpoint: the MCP_API_KEY bearer token is the guard (no cookies,
     # so browser DNS-rebinding does not apply). Without this, the SDK only
     # accepts localhost Host headers and rejects the deployed domain.
@@ -122,6 +122,11 @@ class _BearerAuthApp:
         self.app = app
 
     async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http" and scope.get("path") != "/mcp":
+            # Mounted at the root so /mcp matches directly; anything else that
+            # falls through the REST routes is a plain 404.
+            await JSONResponse({"detail": "Not Found"}, status_code=404)(scope, receive, send)
+            return
         if scope.get("type") == "http":
             key = os.getenv("MCP_API_KEY", "").strip()
             if not key:
