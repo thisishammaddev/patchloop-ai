@@ -15,8 +15,15 @@ class RunNotFound(Exception):
     pass
 
 
-def _config(run_id: str) -> dict:
-    return {"configurable": {"thread_id": run_id}}
+def _config(run_id: str, repo: str = "", issue_title: str = "") -> dict:
+    # run_name/tags/metadata label the LangSmith trace for this graph run;
+    # they are harmless when tracing is off.
+    return {
+        "configurable": {"thread_id": run_id},
+        "run_name": f"issuetopr:{repo or run_id}",
+        "tags": ["issuetopr", "langgraph"],
+        "metadata": {"run_id": run_id, "repo": repo, "issue_title": issue_title},
+    }
 
 
 def snapshot(run_id: str) -> dict:
@@ -42,7 +49,7 @@ def create_run(repo: str, issue_title: str, issue_body: str = "") -> dict:
             "human_decision": "pending",
             "events": [],
         },
-        _config(run_id),
+        _config(run_id, repo, issue_title),
     )
     return snapshot(run_id)
 
@@ -60,7 +67,8 @@ def get_run(run_id: str) -> dict:
 def resume_run(run_id: str, decision: str, feedback: str = "") -> dict:
     if run_id not in runs:
         raise RunNotFound(run_id)
-    config = _config(run_id)
+    known = runs.get(run_id) or {}
+    config = _config(run_id, known.get("repo", ""), known.get("issue_title", ""))
     graph.update_state(config, {"human_decision": decision, "human_feedback": feedback})
     graph.invoke(None, config)
     return snapshot(run_id)

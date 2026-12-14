@@ -39,7 +39,27 @@ def llm_mode() -> str:
 
 
 def generate(system: str, user: str) -> str | None:
-    """Return model text, or None so callers can use deterministic mock output."""
+    """Return model text, or None so callers can use deterministic mock output.
+
+    When LangSmith tracing is enabled, the call is traced as an
+    "llm_generate" run nested under the graph run that triggered it.
+    """
+    from .tracing import langsmith_enabled
+
+    if langsmith_enabled():
+        global _traced_generate
+        if _traced_generate is None:
+            from langsmith import traceable
+
+            _traced_generate = traceable(name="llm_generate", run_type="llm")(_generate)
+        return _traced_generate(system, user)
+    return _generate(system, user)
+
+
+_traced_generate = None
+
+
+def _generate(system: str, user: str) -> str | None:
     provider = _provider()
     if provider is None:
         return None

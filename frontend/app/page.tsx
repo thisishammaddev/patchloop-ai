@@ -484,6 +484,8 @@ export default function Home() {
           <h2>Backend</h2>
           <div className="setting-row"><span>API URL</span><code>{API_URL}</code></div>
           <div className="setting-row"><span>Status</span><b>{health ? `${health.status} · LLM mode: ${health.llm_mode}` : healthError || "Checking…"}</b></div>
+          <div className="setting-row"><span>MCP server</span><b>{health?.mcp ? `${health.mcp.http_enabled ? "Enabled" : "Set MCP_API_KEY to enable"} · ${health.mcp.tools.length} tools at ${health.mcp.endpoint}` : "Checking…"}</b></div>
+          <div className="setting-row"><span>LangSmith tracing</span><b>{health?.langsmith ? (health.langsmith.enabled ? `Enabled · project ${health.langsmith.project}` : "Set LANGSMITH_API_KEY to enable") : "Checking…"}</b></div>
           <div className="row">
             <button className="btn ghost" onClick={() => { setHealth(null); setHealthError(""); getHealth().then(setHealth).catch(() => setHealthError("Backend health check failed.")); }}>Check backend again</button>
             <button className="btn ghost" onClick={() => refreshRuns()}>Refresh runs</button>

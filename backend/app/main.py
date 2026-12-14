@@ -11,6 +11,9 @@ from . import mcp_server, runs_service
 from .chat import handle_chat
 from .config import CORS_ORIGINS
 from .llm import llm_mode
+from .tracing import configure_langsmith, langsmith_status
+
+configure_langsmith()
 
 
 @contextlib.asynccontextmanager
@@ -60,6 +63,7 @@ def health():
             "http_enabled": mcp_server.http_enabled(),
             "tools": mcp_server.TOOL_NAMES,
         },
+        "langsmith": langsmith_status(),
     }
 
 

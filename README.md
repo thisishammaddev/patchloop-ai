@@ -89,3 +89,22 @@ Remote (streamable HTTP): the deployed backend serves MCP at `POST /mcp`.
 It is bearer-token protected and only enabled when `MCP_API_KEY` is set in the
 server environment; clients send `Authorization: Bearer <MCP_API_KEY>`.
 The key lives only in platform environment settings — never in code or chat.
+
+## LangSmith tracing
+
+The LangGraph pipeline is connected to [LangSmith](https://smith.langchain.com).
+Set these in the server environment (Render dashboard) to turn tracing on:
+
+```bash
+LANGSMITH_TRACING=true
+LANGSMITH_API_KEY=<your LangSmith key>
+LANGSMITH_PROJECT=issuetopr-ai
+```
+
+Every run then appears in LangSmith as a trace named `issuetopr:<repo>`,
+tagged with run id, repo, and issue title; each agent node is a step and each
+LLM call is an `llm_generate` run. Without a key, tracing stays off and the
+app runs exactly as before. `GET /health` reports
+`"langsmith": {"enabled": ..., "project": ...}` (never the key).
+Traces include prompts, which can contain repo code snippets — only enable
+this with a LangSmith project you own.

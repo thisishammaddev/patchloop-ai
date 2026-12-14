@@ -22,7 +22,13 @@ export type Run = {
   events?: RunEvent[];
 };
 
-export type Health = { status: string; service: string; llm_mode: string };
+export type Health = {
+  status: string;
+  service: string;
+  llm_mode: string;
+  mcp?: { endpoint: string; http_enabled: boolean; tools: string[] };
+  langsmith?: { enabled: boolean; project: string | null };
+};
 
 export type ChatMessage = { role: "user" | "assistant"; content: string };
 
