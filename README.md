@@ -59,19 +59,235 @@ npm run dev
 - `POST /webhooks/github` — GitHub issue webhook receiver
 - `POST /chat` — context-aware Assistant chatbot (can approve / request changes / start runs)
 
-## MCP server
+## MCP server — use IssueToPR from your editor
 
-IssueToPR AI is also an [MCP](https://modelcontextprotocol.io) server, so any
-MCP client (Claude Desktop, Cursor, VS Code, another agent) can drive the same
-fix pipeline as the dashboard. Tools:
+IssueToPR AI is also an [MCP](https://modelcontextprotocol.io) server.
+MCP (Model Context Protocol) is like a USB port for AI: any MCP client —
+VS Code Copilot, Codex, Cursor, Claude Desktop, another agent — can plug in
+and drive the same multi-agent fix pipeline as the dashboard, without opening
+the website.
 
-- `start_run(repo, issue_title, issue_body)` — agents analyze, fix, test, review, then pause for human approval
-- `get_run(run_id)` / `list_runs()` — status, test/review verdicts, patch preview, PR link
-- `approve_run(run_id, feedback)` — the human approval step; only then is a PR created
-- `request_changes(run_id, feedback)` — send the fix back to the Developer agent
-- `health()` — service and LLM mode
+### The 6 tools
 
-Local (stdio), e.g. Claude Desktop `claude_desktop_config.json`:
+| Tool | What it does |
+|---|---|
+| `start_run(repo, issue_title, issue_body)` | Agents analyze the issue, investigate the code, write a fix, test it, review it, then pause for human approval |
+| `get_run(run_id)` | One run: status, test/review verdicts, patch preview, PR link |
+| `list_runs()` | All runs known to the server |
+| `approve_run(run_id, feedback)` | The human approval step. Only then is a pull request created |
+| `request_changes(run_id, feedback)` | Send the fix back to the Developer agent with feedback |
+| `health()` | Service status and LLM mode |
+
+Safety rule, same as the dashboard: **the AI never merges.** Approval creates
+the pull request; a human merges it.
+
+### How it works, in 30 seconds
+
+1. You ask your editor AI: "Use issuetopr to fix this bug in my repo."
+2. The editor sends a message to the MCP endpoint with your secret key:
+   "call `start_run` with this repo and issue."
+3. The agents run on the server: Analyst → Planner → Investigator →
+   Developer → Tester → Reviewer.
+4. The editor shows the result: fix ready, tests passed, waiting for approval.
+5. You say "approve it" → the editor calls `approve_run` → a real PR is
+   created on GitHub → you merge it yourself.
+
+### Before you start: the secret key
+
+The remote MCP endpoint is locked with a secret key (`MCP_API_KEY` on the
+server). Every client must send it as a bearer token:
+
+```text
+Authorization: Bearer <your MCP secret>
+```
+
+Rules:
+
+- The secret lives only in platform environment settings and your own
+  machine's environment variables. Never in code, Git, chat, or screenshots.
+- Only give the secret to people you fully trust. Whoever has it can start
+  runs and approve PRs using the server owner's GitHub token and LLM credits.
+- If a secret is ever shown in a screenshot or message, rotate it: set a new
+  `MCP_API_KEY` on the server and update your local copy.
+
+There are two ways to use the server:
+
+- **Option A — connect to a deployed server** (fastest): someone already
+  deployed IssueToPR and gave you the MCP URL + secret. Skip to
+  [Connect your editor](#connect-your-editor).
+- **Option B — deploy your own server**: clone this repo, deploy the backend,
+  set your own keys. See [Deploy your own](#deploy-your-own-server) below.
+
+### Deploy your own server
+
+1. Clone the repo and deploy the backend (Render free tier works; the
+   `backend/Dockerfile` is ready). Deploy the frontend too if you want the
+   dashboard.
+2. In the backend's environment settings, set:
+
+```bash
+OPENROUTER_API_KEY=<your LLM key>          # or GROQ_API_KEY / GEMINI_API_KEY
+GITHUB_TOKEN=<your GitHub token>           # repo scope, for branches + PRs
+PATCHLOOP_ALLOW_PR_CREATION=true           # allow real PRs after approval
+MCP_API_KEY=<invent a long random secret>  # unlocks the MCP endpoint
+CORS_ORIGINS=https://your-frontend-domain
+```
+
+Generate a strong MCP secret in PowerShell:
+
+```powershell
+[guid]::NewGuid().ToString() + [guid]::NewGuid().ToString()
+```
+
+3. Wait for the deploy to go live, then check health:
+
+```powershell
+Invoke-RestMethod https://your-backend-domain/health
+```
+
+You should see `"mcp": {"endpoint": "/mcp", "http_enabled": true, ...}`.
+If `http_enabled` is `false`, `MCP_API_KEY` is not set on the server yet.
+
+Your MCP endpoint is now: `https://your-backend-domain/mcp`
+
+> Opening the MCP URL in a browser shows a friendly explanation message.
+> That is correct — MCP is POST-only for AI clients, not a web page.
+> A POST without the secret returns `{"error":"Unauthorized"}`: the lock works.
+
+### Connect your editor
+
+#### VS Code (GitHub Copilot)
+
+1. In your project folder, create `.vscode/mcp.json`:
+
+```json
+{
+  "inputs": [
+    {
+      "type": "promptString",
+      "id": "issuetopr-key",
+      "description": "IssueToPR MCP secret",
+      "password": true
+    }
+  ],
+  "servers": {
+    "issuetopr": {
+      "type": "http",
+      "url": "https://your-backend-domain/mcp",
+      "headers": {
+        "Authorization": "Bearer ${input:issuetopr-key}"
+      }
+    }
+  }
+}
+```
+
+The `inputs` block makes VS Code ask for the secret and store it securely —
+the secret itself is never written into the file, so the file is safe to commit.
+
+2. Save the file. Click **Start** above the `"issuetopr"` line.
+3. Paste your MCP secret when asked.
+4. Check the Output panel: `Connection state: Running` and
+   `Discovered 6 tools`.
+5. Open Copilot Chat, keep the mode on **Interactive** (step-by-step, asks
+   permission before tool calls). Avoid Autopilot.
+6. Pick a real model (GPT-5, Claude Sonnet, ...). Auto-routing modes like
+   "Copilot Fusion" may pick small models that cannot see MCP tools.
+7. Start a **new chat** (old chats started before the server was running do
+   not pick up the tools) and send the prompt from
+   [First fix through MCP](#first-fix-through-mcp).
+
+#### Codex (VS Code extension / CLI)
+
+Codex does not read VS Code's `mcp.json`. It has its own config file.
+
+1. Save your secret as a Windows environment variable (PowerShell):
+
+```powershell
+setx ISSUETOPR_MCP_KEY "your-mcp-secret"
+```
+
+Wait for `SUCCESS: Specified value was saved.`
+
+2. Open Codex's config file:
+
+```powershell
+mkdir $env:USERPROFILE\.codex -Force
+notepad $env:USERPROFILE\.codex\config.toml
+```
+
+3. Add this block at the **very end** of the file and save (Ctrl+S):
+
+```toml
+[mcp_servers.issuetopr]
+url = "https://your-backend-domain/mcp"
+bearer_token_env_var = "ISSUETOPR_MCP_KEY"
+```
+
+⚠️ `bearer_token_env_var` must contain the **name** of the variable
+(`"ISSUETOPR_MCP_KEY"`), **not** the secret itself. This is the most common
+mistake: with the secret pasted there, Codex looks for a variable with that
+crazy name, finds nothing, and the tools never appear.
+
+4. **Fully close VS Code** (all windows) and open it again. Environment
+   variables only load into new programs; reloading the window is not enough.
+   If the variable still shows empty, launch VS Code from PowerShell so it
+   inherits the secret:
+
+```powershell
+$env:ISSUETOPR_MCP_KEY = (Get-ItemProperty HKCU:\Environment).ISSUETOPR_MCP_KEY
+code D:\path\to\your-project
+```
+
+5. Verify Codex loaded the server:
+
+```powershell
+codex mcp list
+```
+
+You should see a line like:
+
+```text
+issuetopr  https://your-backend-domain/mcp  ISSUETOPR_MCP_KEY  enabled  Bearer token
+```
+
+(If `codex` is not in your PATH, Codex is extension-only; the in-editor
+checks below still work.)
+
+6. In Codex, start a **new chat** and ask:
+
+```text
+List only the tools from the issuetopr MCP server. Do not edit any files.
+```
+
+Pass = it names `start_run`, `get_run`, `list_runs`, `approve_run`,
+`request_changes`, `health`.
+
+#### Cursor
+
+Create `.cursor/mcp.json` in your project (or edit the global MCP settings):
+
+```json
+{
+  "mcpServers": {
+    "issuetopr": {
+      "url": "https://your-backend-domain/mcp",
+      "headers": {
+        "Authorization": "Bearer your-mcp-secret"
+      }
+    }
+  }
+}
+```
+
+Keep this file out of Git if it contains the real secret (add it to
+`.gitignore`), then restart Cursor and check Settings → MCP shows
+`issuetopr` connected with 6 tools.
+
+#### Claude Desktop (local stdio)
+
+Claude Desktop can run the server locally from a clone of this repo.
+Edit `claude_desktop_config.json`:
 
 ```json
 {
@@ -79,16 +295,121 @@ Local (stdio), e.g. Claude Desktop `claude_desktop_config.json`:
     "issuetopr": {
       "command": "python",
       "args": ["-m", "app.mcp_server"],
-      "cwd": "/path/to/patchloop-ai/backend"
+      "cwd": "/path/to/patchloop-ai/backend",
+      "env": {
+        "OPENROUTER_API_KEY": "your LLM key",
+        "GITHUB_TOKEN": "your GitHub token",
+        "PATCHLOOP_ALLOW_PR_CREATION": "true"
+      }
     }
   }
 }
 ```
 
-Remote (streamable HTTP): the deployed backend serves MCP at `POST /mcp`.
-It is bearer-token protected and only enabled when `MCP_API_KEY` is set in the
-server environment; clients send `Authorization: Bearer <MCP_API_KEY>`.
-The key lives only in platform environment settings — never in code or chat.
+Install backend dependencies first (`pip install -r backend/requirements.txt`),
+then restart Claude Desktop. The same stdio entrypoint works for any local
+MCP client:
+
+```bash
+cd backend
+python -m app.mcp_server
+```
+
+### First fix through MCP
+
+Send this prompt to your editor AI (replace repo/title/body with your bug).
+The first lines matter: without them, some editor AIs try to fix the code
+themselves locally instead of calling your tool.
+
+```text
+IMPORTANT: Do not edit any files yourself. Do not fix the code in this
+workspace. You must call the MCP tool named start_run from the issuetopr
+MCP server. If that tool is not available to you, stop and tell me, do
+not do the work yourself.
+
+Call start_run with repo: owner/repo
+Issue title: Short bug title
+Issue body: What is broken, what should happen instead, and how to reproduce.
+```
+
+1. Allow the `start_run` tool call when asked.
+2. Wait ~40 seconds while the agents work.
+3. Pass = status `awaiting_human_review`, `test_passed: true`,
+   `review_passed: true`, and a `run_id`. No PR exists yet — correct.
+4. Read the patch summary. If it looks wrong, ask for changes instead:
+
+```text
+Request changes on that run using the issuetopr request_changes tool:
+<your feedback>. Do not edit any files yourself.
+```
+
+5. If it looks right, approve:
+
+```text
+Approve that run using the issuetopr approve_run tool.
+Do not edit any files yourself.
+```
+
+6. Pass = status `ready_for_merge` and a `pr_url`. Open the PR, review the
+   diff on GitHub, and merge it yourself.
+7. Pull the fix locally and run your tests:
+
+```powershell
+git pull
+npm test
+```
+
+### Test the MCP endpoint from PowerShell (no editor needed)
+
+These commands prove the server works before you debug any editor.
+
+List the tools:
+
+```powershell
+$key = "your-mcp-secret"
+Invoke-RestMethod -Method Post -Uri "https://your-backend-domain/mcp" -Headers @{Authorization="Bearer $key"; Accept="application/json, text/event-stream"} -ContentType "application/json" -Body '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
+```
+
+Pass = the output contains the 6 tool names.
+
+Call `health`:
+
+```powershell
+Invoke-RestMethod -Method Post -Uri "https://your-backend-domain/mcp" -Headers @{Authorization="Bearer $key"; Accept="application/json, text/event-stream"} -ContentType "application/json" -Body '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"health","arguments":{}}}'
+```
+
+Pass = `"status": "ok"` with your LLM mode.
+
+Start a fix run:
+
+```powershell
+Invoke-RestMethod -Method Post -Uri "https://your-backend-domain/mcp" -Headers @{Authorization="Bearer $key"; Accept="application/json, text/event-stream"} -ContentType "application/json" -Body '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"start_run","arguments":{"repo":"owner/repo","issue_title":"Short bug title","issue_body":"What is broken and what should happen instead."}}}'
+```
+
+Pass = `"status": "awaiting_human_review"` with a `run_id`. Copy the `run_id`.
+
+Approve it (creates the PR):
+
+```powershell
+Invoke-RestMethod -Method Post -Uri "https://your-backend-domain/mcp" -Headers @{Authorization="Bearer $key"; Accept="application/json, text/event-stream"} -ContentType "application/json" -Body '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"approve_run","arguments":{"run_id":"PASTE-RUN-ID-HERE"}}}'
+```
+
+Pass = `"status": "ready_for_merge"` with a `pr_url`.
+
+### Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Browser shows `{"error":"Unauthorized"}` or an explanation message | Normal. MCP is POST-only and needs the secret | Test with the PowerShell commands above |
+| PowerShell returns `Unauthorized` | Key in PowerShell ≠ `MCP_API_KEY` on the server | Use the exact secret saved on the server; if you rotated it, update your local copy |
+| `/health` shows `"http_enabled": false` | `MCP_API_KEY` not set on the server | Set it in the backend environment settings and redeploy |
+| VS Code: server Running, 6 tools discovered, but Copilot says tool not available | Chat started before the server, or auto-routed small model | New chat + pick a real model (GPT-5 / Claude Sonnet), not Copilot Fusion |
+| Copilot/Codex tries to fix code itself locally | Prompt did not force tool use | Use the exact prompt from [First fix through MCP](#first-fix-through-mcp); stop it and undo local edits with `git checkout -- .` |
+| Codex does not see issuetopr tools | `bearer_token_env_var` contains the secret instead of the variable name, or VS Code started before `setx` | Set `bearer_token_env_var = "ISSUETOPR_MCP_KEY"`, fully close VS Code, reopen (launch from PowerShell with the variable loaded if needed), new Codex chat |
+| `$env:ISSUETOPR_MCP_KEY` prints nothing / `EMPTY` | Current program started before `setx` | Check it is saved: `if ((Get-ItemProperty HKCU:\Environment).ISSUETOPR_MCP_KEY) { "SAVED" } else { "NOT SAVED" }`, then launch VS Code from PowerShell as shown in the Codex steps |
+| `codex` command not recognized in PowerShell | Codex is installed as a VS Code extension only | Use the in-editor checks; the server itself is unaffected |
+| Run finishes but no PR | Run is still `awaiting_human_review`, or `PATCHLOOP_ALLOW_PR_CREATION` is not `true` on the server | Approve the run; check the server env var |
+| First request is very slow | Free-tier backend waking from sleep | Wait ~1 minute and retry |
 
 ## LangSmith tracing
 
