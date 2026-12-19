@@ -53,6 +53,9 @@ def test_external_mcp_read_only_filter():
     assert not external_mcp._is_read_only("create_web_service")
     assert not external_mcp._is_read_only("update_environment_variables")
     assert not external_mcp._is_read_only("trigger_deploy")
+    # Sensitive read tools are blocked too (secret values / raw DB access).
+    assert not external_mcp._is_read_only("list_environment_variables")
+    assert not external_mcp._is_read_only("query_render_postgres")
 
 
 def test_agent_discovers_both_servers_and_routes_custom(temp_db, monkeypatch):
