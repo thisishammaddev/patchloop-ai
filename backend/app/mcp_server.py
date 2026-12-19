@@ -29,6 +29,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.responses import JSONResponse
 
 from . import db, runs_service
+from .guardrails import GuardrailBlocked
 from .llm import llm_mode
 
 mcp = FastMCP(
@@ -68,7 +69,10 @@ def start_run(repo: str, issue_title: str, issue_body: str = "") -> dict:
     human approval. Returns the run summary with status awaiting_human_review
     when the fix is ready for a human to check.
     """
-    run = runs_service.create_run(repo, issue_title, issue_body)
+    try:
+        run = runs_service.create_run(repo, issue_title, issue_body)
+    except GuardrailBlocked as blocked:
+        return {"error": f"Blocked by guardrails: {blocked.reason}"}
     return runs_service.summarize_run(run)
 
 

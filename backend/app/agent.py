@@ -20,6 +20,7 @@ instead, so the integration still works and is testable offline.
 import json
 
 from . import external_mcp, mcp_server
+from .guardrails import GuardrailBlocked, check_input, check_output
 from .llm import chat_with_tools, llm_mode
 
 MAX_TOOL_STEPS = 5
@@ -163,11 +164,17 @@ async def _mock_route(message: str, tools: list[dict]) -> tuple[str, list[dict]]
 
 async def run_agent(message: str) -> dict:
     """Answer one user query, dynamically using tools from both MCP servers."""
+    try:
+        message = check_input(message, "message")
+    except GuardrailBlocked as blocked:
+        return {"reply": f"Blocked by guardrails: {blocked.reason}",
+                "tools_used": [], "servers": {}, "llm_mode": llm_mode(),
+                "guardrail": blocked.layer}
     tools, info = await discover_tools()
 
     if llm_mode() == "mock":
         reply, used = await _mock_route(message, tools)
-        return {"reply": reply, "tools_used": used, "servers": info, "llm_mode": "mock"}
+        return {"reply": check_output(reply), "tools_used": used, "servers": info, "llm_mode": "mock"}
 
     messages: list[dict] = [
         {"role": "system", "content": SYSTEM_PROMPT},
@@ -180,12 +187,12 @@ async def run_agent(message: str) -> dict:
         assistant = chat_with_tools(messages, openai_tools)
         if assistant is None:  # LLM error: fall back to deterministic routing
             reply, used = await _mock_route(message, tools)
-            return {"reply": reply, "tools_used": used, "servers": info, "llm_mode": llm_mode()}
+            return {"reply": check_output(reply), "tools_used": used, "servers": info, "llm_mode": llm_mode()}
 
         tool_calls = assistant.get("tool_calls") or []
         if not tool_calls:
             return {
-                "reply": (assistant.get("content") or "").strip(),
+                "reply": check_output((assistant.get("content") or "").strip()),
                 "tools_used": used,
                 "servers": info,
                 "llm_mode": llm_mode(),

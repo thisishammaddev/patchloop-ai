@@ -6,6 +6,7 @@ the chatbot, or an MCP client (Claude Desktop, Cursor, ...) is the same run.
 import uuid
 
 from . import db
+from .guardrails import check_input
 from .graph import build_graph
 
 graph = build_graph()
@@ -40,6 +41,10 @@ def snapshot(run_id: str) -> dict:
 
 
 def create_run(repo: str, issue_title: str, issue_body: str = "") -> dict:
+    # Guardrail layer 1+2: block injection/harmful input, redact secrets
+    # before anything reaches the agents or the database.
+    issue_title = check_input(issue_title, "issue_title")
+    issue_body = check_input(issue_body, "issue_body")
     run_id = uuid.uuid4().hex[:12]
     graph.invoke(
         {

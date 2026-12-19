@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from . import db, external_mcp, mcp_server, runs_service
 from .agent import run_agent
 from .chat import handle_chat
+from .guardrails import GuardrailBlocked, check_input, check_output, check_rate_limit, guardrails_status
 from .config import CORS_ORIGINS
 from .llm import llm_mode
 from .tracing import configure_langsmith, langsmith_status
@@ -71,12 +72,25 @@ def health():
         "langsmith": langsmith_status(),
         "database": {"type": "sqlite", "runs_stored": db.run_stats()["total_runs"]},
         "external_mcp": external_mcp.external_status(),
+        "guardrails": guardrails_status(),
     }
 
 
+def _guard(bucket: str, request: Request):
+    client = request.client.host if request.client else "unknown"
+    try:
+        check_rate_limit(bucket, client)
+    except GuardrailBlocked as blocked:
+        raise HTTPException(status_code=429, detail=blocked.reason)
+
+
 @app.post("/runs")
-def create_run(payload: RunCreate):
-    return runs_service.create_run(payload.repo, payload.issue_title, payload.issue_body)
+def create_run(payload: RunCreate, request: Request):
+    _guard("runs", request)
+    try:
+        return runs_service.create_run(payload.repo, payload.issue_title, payload.issue_body)
+    except GuardrailBlocked as blocked:
+        raise HTTPException(status_code=400, detail=f"Blocked by guardrails: {blocked.reason}")
 
 
 @app.get("/runs")
@@ -110,9 +124,14 @@ def request_changes(run_id: str, payload: HumanDecision | None = None):
 
 
 @app.post("/chat")
-def chat(payload: ChatRequest):
-    return handle_chat(
-        payload.message,
+def chat(payload: ChatRequest, request: Request):
+    _guard("chat", request)
+    try:
+        message = check_input(payload.message, "message")
+    except GuardrailBlocked as blocked:
+        return {"reply": f"Blocked by guardrails: {blocked.reason}", "action": None}
+    result = handle_chat(
+        message,
         payload.run_id,
         payload.history,
         runs,
@@ -122,10 +141,13 @@ def chat(payload: ChatRequest):
             run_id, "changes_requested", feedback or "Please revise the patch."
         ),
     )
+    if isinstance(result, dict) and result.get("reply"):
+        result["reply"] = check_output(result["reply"])
+    return result
 
 
 @app.post("/agent")
-async def agent(payload: AgentRequest, authorization: str | None = Header(default=None)):
+async def agent(payload: AgentRequest, request: Request, authorization: str | None = Header(default=None)):
     """Agent with dynamic tool access to BOTH MCP servers.
 
     Discovers tools at runtime from the custom IssueToPR MCP server
@@ -137,6 +159,7 @@ async def agent(payload: AgentRequest, authorization: str | None = Header(defaul
     key = os.getenv("MCP_API_KEY", "").strip()
     if key and not hmac.compare_digest(authorization or "", f"Bearer {key}"):
         raise HTTPException(status_code=401, detail="Unauthorized")
+    _guard("agent", request)
     return await run_agent(payload.message)
 
 

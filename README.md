@@ -507,6 +507,25 @@ Invoke-RestMethod -Method Post -Uri "https://your-backend-domain/agent" -Headers
 Check integration status any time via `GET /health`: it reports the custom
 MCP tools, `database.runs_stored`, and `external_mcp.configured`.
 
+## Guardrails
+
+Layered guardrails (`backend/app/guardrails.py`) wrap the agents, following
+the standard layered model: cheap deterministic checks first, human
+approval last. Guardrails reduce risk; they do not remove it.
+
+| Layer | Where it runs | What it does |
+|---|---|---|
+| Input filter | Before any agent/LLM call | Blocks prompt-injection attempts and harmful creation requests. Fixing security bugs is allowed — that is the product. |
+| Secret & PII redaction | Input and output | API keys, GitHub/Render tokens, bearer secrets, and card numbers are stripped before reaching the LLM, database, or reply. |
+| Rate limiting | Before expensive endpoints | Per-client caps: runs 5/min, chat 30/min, agent 20/min (env-tunable). |
+| Tool permission limits | Around MCP tool calls | External Render MCP tools are read-only allowlisted; `list_environment_variables` and `query_render_postgres` are blocked; approve only works on runs awaiting review. |
+| Human-in-the-loop | Before the sensitive action | No pull request is created without explicit human approval. The AI never merges. |
+| Output safety | After the agent finishes | Replies are scanned and secrets/PII redacted before the user sees them. |
+
+`GET /health` reports the active guardrail layers and rate limits.
+Blocked inputs return a clear "Blocked by guardrails: ..." message
+(HTTP 400 on `/runs`, 429 when rate-limited).
+
 ## LangSmith tracing
 
 The LangGraph pipeline is connected to [LangSmith](https://smith.langchain.com).

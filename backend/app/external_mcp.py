@@ -18,11 +18,9 @@ it is never logged or returned. Use a read-only Render API key.
 """
 import os
 
+from .guardrails import external_tool_allowed
+
 DEFAULT_URL = "https://mcp.render.com/mcp"
-READ_ONLY_PREFIXES = ("list_", "get_", "query_")
-# Read-only by name but sensitive: env var values can contain secrets, and
-# arbitrary Postgres queries can read application data. Never expose these.
-BLOCKED_TOOLS = {"list_environment_variables", "query_render_postgres"}
 
 
 def external_url() -> str:
@@ -43,7 +41,8 @@ def external_status() -> dict:
 
 
 def _is_read_only(tool_name: str) -> bool:
-    return tool_name.startswith(READ_ONLY_PREFIXES) and tool_name not in BLOCKED_TOOLS
+    # Guardrail layer 4: tool permission limits (central policy).
+    return external_tool_allowed(tool_name)
 
 
 async def _session():
