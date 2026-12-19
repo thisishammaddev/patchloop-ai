@@ -5,6 +5,7 @@ the chatbot, or an MCP client (Claude Desktop, Cursor, ...) is the same run.
 """
 import uuid
 
+from . import db
 from .graph import build_graph
 
 graph = build_graph()
@@ -34,6 +35,7 @@ def snapshot(run_id: str) -> dict:
     if "human_review" in state.next:
         values["status"] = "awaiting_human_review"
     runs[run_id] = values
+    db.save_run(values)  # local database history for the custom MCP tools
     return values
 
 

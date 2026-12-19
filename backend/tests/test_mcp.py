@@ -7,7 +7,16 @@ from mcp.shared.memory import create_connected_server_and_client_session
 from app import mcp_server
 from app.main import app
 
-EXPECTED_TOOLS = {"start_run", "get_run", "list_runs", "approve_run", "request_changes", "health"}
+EXPECTED_TOOLS = {
+    "start_run",
+    "get_run",
+    "list_runs",
+    "approve_run",
+    "request_changes",
+    "search_runs",
+    "run_stats",
+    "health",
+}
 
 
 def _payload(result):

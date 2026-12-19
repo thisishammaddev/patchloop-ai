@@ -7,7 +7,8 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from . import mcp_server, runs_service
+from . import db, external_mcp, mcp_server, runs_service
+from .agent import run_agent
 from .chat import handle_chat
 from .config import CORS_ORIGINS
 from .llm import llm_mode
@@ -52,6 +53,10 @@ class ChatRequest(BaseModel):
     history: list | None = None
 
 
+class AgentRequest(BaseModel):
+    message: str
+
+
 @app.get("/health")
 def health():
     return {
@@ -64,6 +69,8 @@ def health():
             "tools": mcp_server.TOOL_NAMES,
         },
         "langsmith": langsmith_status(),
+        "database": {"type": "sqlite", "runs_stored": db.run_stats()["total_runs"]},
+        "external_mcp": external_mcp.external_status(),
     }
 
 
@@ -115,6 +122,22 @@ def chat(payload: ChatRequest):
             run_id, "changes_requested", feedback or "Please revise the patch."
         ),
     )
+
+
+@app.post("/agent")
+async def agent(payload: AgentRequest, authorization: str | None = Header(default=None)):
+    """Agent with dynamic tool access to BOTH MCP servers.
+
+    Discovers tools at runtime from the custom IssueToPR MCP server
+    (pipeline + local database) and the external Render MCP server
+    (read-only), then lets the LLM choose tools per query.
+    Bearer-protected with MCP_API_KEY when that secret is set, because
+    the agent can read deployment data through the external server.
+    """
+    key = os.getenv("MCP_API_KEY", "").strip()
+    if key and not hmac.compare_digest(authorization or "", f"Bearer {key}"):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    return await run_agent(payload.message)
 
 
 @app.post("/webhooks/github")

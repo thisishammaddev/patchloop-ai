@@ -28,6 +28,8 @@ export type Health = {
   llm_mode: string;
   mcp?: { endpoint: string; http_enabled: boolean; tools: string[] };
   langsmith?: { enabled: boolean; project: string | null };
+  database?: { type: string; runs_stored: number };
+  external_mcp?: { server: string; url: string; configured: boolean; access: string };
 };
 
 export type ChatMessage = { role: "user" | "assistant"; content: string };

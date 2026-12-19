@@ -411,6 +411,102 @@ Pass = `"status": "ready_for_merge"` with a `pr_url`.
 | Run finishes but no PR | Run is still `awaiting_human_review`, or `PATCHLOOP_ALLOW_PR_CREATION` is not `true` on the server | Approve the run; check the server env var |
 | First request is very slow | Free-tier backend waking from sleep | Wait ~1 minute and retry |
 
+## Custom + External MCP servers (agent integration)
+
+The project integrates **both** kinds of MCP server, and the built-in agent
+uses tools from both at runtime, choosing per user query:
+
+```text
+User query
+   │
+   ▼
+POST /agent ──► discovers tools at runtime from BOTH servers
+   │                ├─ Custom MCP server: issuetopr (this project)
+   │                │    start_run, get_run, list_runs, approve_run,
+   │                │    request_changes, search_runs, run_stats, health
+   │                │    backed by the agent pipeline + local SQLite DB
+   │                └─ External MCP server: Render (official, hosted)
+   │                     list_services, get_service, list_deploys, logs...
+   │                     read-only subset only (list_*, get_*, query_*)
+   ▼
+LLM picks tool(s) ──► agent executes them on the owning server ──► answer
+                      + trace of which server/tool was used
+```
+
+### 1. Custom MCP server (ours, with local database)
+
+- Code: `backend/app/mcp_server.py`, database: `backend/app/db.py`
+  (SQLite, path from `DATABASE_PATH`, default `data/issuetopr.db`).
+- Every run is saved to the local database, so history survives restarts.
+- Database tools: `search_runs(query, limit)` searches past runs by repo,
+  title, status, or id; `run_stats()` returns totals by status, PR count,
+  and distinct repos.
+- The other tools drive the multi-agent fix pipeline (see the MCP guide
+  above for connecting editors).
+
+### 2. External MCP server (Render, official)
+
+Why Render: this backend is deployed on Render, so Render's MCP server is
+the natural external system — the agent can answer "is my service healthy?",
+"what was the last deploy?", and "show recent logs" with live data.
+
+- Code: `backend/app/external_mcp.py` (MCP client over streamable HTTP).
+- Endpoint: `https://mcp.render.com/mcp`, auth: `Authorization: Bearer
+  <RENDER_API_KEY>`.
+- Safety: only read-only tools (`list_*`, `get_*`, `query_*`) are exposed to
+  the agent. Write tools (create service, change env vars, trigger deploy)
+  are filtered out, so the agent can observe the deployment, never change it.
+- Setup: create a **read-only** API key in Render Dashboard → Account
+  Settings → API Keys, then set it in the backend environment:
+
+```bash
+RENDER_API_KEY=rnd_...        # read-only key recommended
+# optional override:
+RENDER_MCP_URL=https://mcp.render.com/mcp
+```
+
+The key lives only in environment settings — never in code, Git, or chat.
+
+### 3. The agent endpoint
+
+`POST /agent` with `{"message": "..."}`. Bearer-protected with
+`MCP_API_KEY` when that secret is set. For each query it:
+
+1. Discovers tools from both MCP servers at runtime (nothing hardcoded).
+2. Gives the combined, namespaced tool list (`issuetopr__*`, `render__*`)
+   to the LLM.
+3. Executes the tool(s) the LLM chooses, on the owning server, looping
+   until the LLM answers (max 5 tool steps).
+4. Returns `{reply, tools_used, servers, llm_mode}` — `tools_used` is the
+   trace showing which server and tool answered, and `servers` lists what
+   was discovered from each MCP server.
+
+In mock mode (no LLM key) a deterministic keyword router picks tools
+instead, so the integration still works offline: stats/history questions go
+to the custom database tools, Render/deploy/service questions go to the
+external Render tools.
+
+Try it (PowerShell):
+
+```powershell
+$key = "your-mcp-secret"
+$headers = @{Authorization="Bearer $key"; "Content-Type"="application/json"}
+
+# Custom MCP server + local database:
+Invoke-RestMethod -Method Post -Uri "https://your-backend-domain/agent" -Headers $headers -Body '{"message":"How many runs in total and how many PRs were created?"}'
+Invoke-RestMethod -Method Post -Uri "https://your-backend-domain/agent" -Headers $headers -Body '{"message":"Search past runs about login bugs"}'
+
+# External Render MCP server:
+Invoke-RestMethod -Method Post -Uri "https://your-backend-domain/agent" -Headers $headers -Body '{"message":"List my Render services and their status"}'
+Invoke-RestMethod -Method Post -Uri "https://your-backend-domain/agent" -Headers $headers -Body '{"message":"What was the last deploy of patchloop-api?"}'
+
+# Both servers in one question:
+Invoke-RestMethod -Method Post -Uri "https://your-backend-domain/agent" -Headers $headers -Body '{"message":"How many fix runs have I done, and is my Render backend service healthy?"}'
+```
+
+Check integration status any time via `GET /health`: it reports the custom
+MCP tools, `database.runs_stored`, and `external_mcp.configured`.
+
 ## LangSmith tracing
 
 The LangGraph pipeline is connected to [LangSmith](https://smith.langchain.com).

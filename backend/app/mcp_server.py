@@ -7,7 +7,12 @@ the same multi-agent fix pipeline the dashboard uses:
 - get_run(run_id) / list_runs(): check status and results
 - approve_run(run_id): human approval; only then is a pull request created
 - request_changes(run_id, feedback): send the fix back to the Developer agent
+- search_runs(query, limit): search run history in the local SQLite database
+- run_stats(): aggregate counts from the local database
 - health(): service + LLM mode
+
+This is the project's CUSTOM MCP server: its tools are backed by the
+multi-agent pipeline and a local SQLite database (app.db).
 
 Transports:
 - stdio (local):  python -m app.mcp_server
@@ -23,7 +28,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.responses import JSONResponse
 
-from . import runs_service
+from . import db, runs_service
 from .llm import llm_mode
 
 mcp = FastMCP(
@@ -42,7 +47,16 @@ mcp = FastMCP(
     transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
 )
 
-TOOL_NAMES = ["start_run", "get_run", "list_runs", "approve_run", "request_changes", "health"]
+TOOL_NAMES = [
+    "start_run",
+    "get_run",
+    "list_runs",
+    "approve_run",
+    "request_changes",
+    "search_runs",
+    "run_stats",
+    "health",
+]
 
 
 @mcp.tool()
@@ -103,6 +117,22 @@ def approve_run(run_id: str, feedback: str = "") -> dict:
 def request_changes(run_id: str, feedback: str) -> dict:
     """Send a run awaiting review back to the Developer agent with feedback."""
     return _decide(run_id, "changes_requested", feedback or "Please revise the patch.")
+
+
+@mcp.tool()
+def search_runs(query: str = "", limit: int = 20) -> dict:
+    """Search run history in the local database.
+
+    Matches repo, issue title, status, or run id. Empty query returns the
+    most recent runs. History survives backend restarts (SQLite).
+    """
+    return {"runs": db.search_runs(query, limit)}
+
+
+@mcp.tool()
+def run_stats() -> dict:
+    """Aggregate statistics from the local run-history database."""
+    return db.run_stats()
 
 
 @mcp.tool()

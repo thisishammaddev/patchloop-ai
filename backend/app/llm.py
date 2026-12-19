@@ -84,3 +84,33 @@ def _generate(system: str, user: str) -> str | None:
         return data["choices"][0]["message"]["content"].strip()
     except Exception:
         return None
+
+
+def chat_with_tools(messages: list[dict], tools: list[dict]) -> dict | None:
+    """One chat-completions call with function/tool calling.
+
+    Returns the assistant message dict (content and/or tool_calls), or
+    None in mock mode / on error so the agent can use its fallback router.
+    """
+    provider = _provider()
+    if provider is None:
+        return None
+    _name, base_url, api_key, model = provider
+    timeout = float(os.getenv("LLM_TIMEOUT_SECONDS", "30") or "30")
+    try:
+        response = httpx.post(
+            f"{base_url}/chat/completions",
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json={
+                "model": model,
+                "messages": messages,
+                "tools": tools,
+                "tool_choice": "auto",
+                "temperature": 0.2,
+            },
+            timeout=timeout,
+        )
+        response.raise_for_status()
+        return response.json()["choices"][0]["message"]
+    except Exception:
+        return None
