@@ -32,9 +32,11 @@ SYSTEM_PROMPT = (
     "runs, stats, or starting/approving fixes use issuetopr tools; questions "
     "about deployment, services, deploys, or logs use render tools. "
     "Never approve a run unless the user explicitly asks. "
-    "For Render questions, call list_services/get_service/list_deploys "
-    "directly; never ask the user to confirm a workspace — if there is one "
-    "workspace, use it. The main backend service is named patchloop-api. "
+    "For Render questions, never ask the user to confirm a workspace — if "
+    "there is one workspace, use it. get_service and list_deploys need a "
+    "service id like srv-..., NOT a service name: always call list_services "
+    "first, find the id for the named service, then call get_service with "
+    "that id. The main backend service is named patchloop-api. "
     "Answer in simple, clear English using the tool results."
 )
 
