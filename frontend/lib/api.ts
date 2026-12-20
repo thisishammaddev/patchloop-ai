@@ -84,3 +84,26 @@ export async function decide(runId: string, action: "approve" | "request-changes
   if (!res.ok) throw new Error("Failed to submit decision");
   return res.json();
 }
+
+export type AgentResponse = {
+  reply: string;
+  tools_used: { server: string; tool: string; arguments: Record<string, unknown> }[];
+  servers: {
+    custom?: { server: string; tools: string[] };
+    external?: { server: string; configured: boolean; tools?: string[]; error?: string };
+  };
+  llm_mode: string;
+  guardrail?: string;
+};
+
+export async function askAgent(message: string, mcpKey: string): Promise<AgentResponse> {
+  const res = await fetch(`${API_URL}/agent`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${mcpKey}` },
+    body: JSON.stringify({ message }),
+  });
+  if (res.status === 401) throw new Error("Wrong MCP secret. Check the key and try again.");
+  if (res.status === 429) throw new Error("Rate limit hit. Wait a minute and try again.");
+  if (!res.ok) throw new Error("Agent request failed. Is the backend awake?");
+  return res.json();
+}

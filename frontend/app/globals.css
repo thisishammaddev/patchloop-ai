@@ -456,3 +456,34 @@ button.navitem.active { background: linear-gradient(90deg, rgba(59, 130, 246, .2
 .topbar { background: rgba(11, 12, 14, .88); }
 .btn { border-radius: 999px; }
 .chat-fab { background: var(--accent) !important; color: #141a05 !important; }
+
+/* ---------- MCP Agent view ---------- */
+.agent-panel { max-width: 760px; }
+.agent-kicker {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px; letter-spacing: .14em; text-transform: uppercase;
+  color: var(--accent); margin: 0 0 10px;
+}
+.agent-panel h2 { font-size: clamp(24px, 3.4vw, 34px); letter-spacing: -.025em; margin: 0 0 12px; }
+.agent-label { display: block; font-size: 13px; font-weight: 700; margin: 20px 0 8px; }
+.agent-input {
+  width: 100%; background: var(--bg-soft); color: var(--text);
+  border: 1px solid var(--border); border-radius: 12px;
+  padding: 12px 14px; font: inherit; resize: vertical;
+}
+.agent-input:focus { border-color: var(--border-strong); outline: none; }
+.agent-presets { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.agent-ask { margin-top: 16px; background: var(--accent); color: #141a05; font-weight: 700; border: none; padding: 12px 22px; }
+.agent-ask:disabled { opacity: .55; cursor: wait; }
+.agent-error { color: var(--red); margin-top: 14px; }
+.agent-result { margin-top: 24px; border-top: 1px solid var(--border); padding-top: 20px; }
+.agent-reply { line-height: 1.7; font-size: 15.5px; }
+.agent-tools { display: flex; flex-wrap: wrap; gap: 8px; }
+.agent-chip {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12.5px; padding: 6px 11px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--bg-soft);
+}
+.agent-chip.custom { border-color: var(--border-strong); color: var(--accent-2); }
+.agent-chip.external { color: #ffd9a8; border-color: rgba(255, 190, 110, .4); }
+.agent-servers { margin-top: 16px; font-size: 13.5px; }
